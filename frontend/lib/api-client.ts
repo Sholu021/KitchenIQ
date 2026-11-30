@@ -52,22 +52,32 @@ apiClient.interceptors.response.use(
       originalRequest._retry = true;
 
       try {
-        refreshPromise ??= axios.post(
-          `${API_URL}/auth/refresh`,
-          {},
-          {
+        const refresh = () =>
+          axios.post(`${API_URL}/auth/refresh`, {}, {
             withCredentials: true,
             headers: getCsrfToken() ? { "X-CSRF-Token": getCsrfToken() } : {},
-          }
-        ).finally(() => {
+          });
+
+        refreshPromise ??= refresh().finally(() => {
           refreshPromise = null;
         });
 
-        await refreshPromise;
+        try {
+          await refreshPromise;
+        } catch (refreshError) {
+          // Another tab may have rotated the shared cookie. Give its response
+          // time to update the browser cookie, then retry refresh exactly once.
+          if (!axios.isAxiosError(refreshError) || refreshError.response?.status !== 409) {
+            throw refreshError;
+          }
+
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          await refresh();
+        }
+
         return apiClient(originalRequest);
       } catch (refreshError) {
-        // A 409 means another tab has just rotated the shared cookie session.
-        // Preserve local auth state; only terminal refresh failures clear it.
+        // A second 409 is still a conflict, not proof that the session is invalid.
         if (!axios.isAxiosError(refreshError) || refreshError.response?.status !== 409) {
           clearAuth();
         }
