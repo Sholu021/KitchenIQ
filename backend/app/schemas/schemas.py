@@ -82,7 +82,7 @@ class RegisterOrgOwnerRequest(BaseSchema):
             raise ValueError("Password must contain at least one uppercase letter.")
         if not re.search(r"[a-z]", value):
             raise ValueError("Password must contain at least one lowercase letter.")
-        if not re.search(r"\\d", value):
+        if not re.search(r"\d", value):
             raise ValueError("Password must contain at least one digit.")
         return value
 
