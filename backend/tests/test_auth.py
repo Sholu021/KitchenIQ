@@ -261,11 +261,12 @@ def test_refresh_rotates_token_and_replay_revokes_session(client, seed_test_data
 def test_cookie_refresh_requires_csrf_and_accepts_valid_token(client, seed_test_data):
     login = client.post("/api/v1/auth/login", json={"email": "owner_a@test.com", "password": "testpass"})
     assert login.status_code == 200
-    blocked = client.post("/api/v1/auth/refresh")
+    blocked = client.post("/api/v1/auth/refresh", json={})
     assert blocked.status_code == 403
     assert blocked.json()["detail"] == "CSRF validation failed"
     refreshed = client.post(
         "/api/v1/auth/refresh",
+        json={},
         headers={"X-CSRF-Token": login.cookies["kitcheniq_csrf"]},
     )
     assert refreshed.status_code == 200
