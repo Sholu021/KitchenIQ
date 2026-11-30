@@ -37,8 +37,16 @@ COOKIE_DOMAIN = os.getenv("COOKIE_DOMAIN") or None
 ACCESS_COOKIE_MAX_AGE = 15 * 60
 REFRESH_COOKIE_MAX_AGE = 30 * 24 * 60 * 60
 
-def _set_auth_cookies(response: Response, access_token: str, refresh_token: str) -> None:
-    csrf_token = secrets.token_urlsafe(32)
+def _set_auth_cookies(
+    response: Response,
+    access_token: str,
+    refresh_token: str,
+    csrf_token: str | None = None,
+) -> None:
+    # Keep the CSRF token stable while rotating refresh credentials. This
+    # allows concurrent cookie-refresh requests to pass CSRF validation and
+    # reach the bounded refresh-token replay/grace handling below.
+    csrf_token = csrf_token or secrets.token_urlsafe(32)
     common = {"secure": COOKIE_SECURE, "httponly": True, "samesite": COOKIE_SAMESITE, "domain": COOKIE_DOMAIN, "path": "/"}
     response.set_cookie(ACCESS_COOKIE_NAME, access_token, max_age=ACCESS_COOKIE_MAX_AGE, **common)
     response.set_cookie(REFRESH_COOKIE_NAME, refresh_token, max_age=REFRESH_COOKIE_MAX_AGE, **common)
@@ -299,7 +307,7 @@ def refresh_token(req: RefreshTokenRequest, request: Request, response: Response
     session.refresh_token_jti = next_jti
     session.refresh_rotated_at = now
     db.commit()
-    _set_auth_cookies(response, access, refresh)
+    _set_auth_cookies(response, access, refresh, csrf_token=request.cookies.get(CSRF_COOKIE_NAME))
     return AuthSession(role=user.role, organization_id=user.organization_id, user_name=user.full_name)
 
 
