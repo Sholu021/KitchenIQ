@@ -231,3 +231,25 @@ def test_free_tier_copilot_is_blocked_but_demo_entitlement_is_preserved(
     )
     assert response.status_code == 403
     assert "premium Pro feature" in response.json()["detail"]
+
+
+def test_logout_revokes_copied_access_and_refresh_tokens(client, seed_test_data):
+    login = client.post("/api/v1/auth/login", json={"email": "owner_a@test.com", "password": "testpass"})
+    assert login.status_code == 200
+    access, refresh = login.cookies["kitcheniq_access"], login.cookies["kitcheniq_refresh"]
+    out = client.post("/api/v1/auth/logout", headers={"X-CSRF-Token": login.cookies["kitcheniq_csrf"]})
+    assert out.status_code == 204
+    assert client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {access}"}).status_code == 401
+    assert client.post("/api/v1/auth/refresh", json={"refresh_token": refresh}).status_code == 401
+
+
+def test_refresh_rotates_token_and_replay_revokes_session(client, seed_test_data):
+    login = client.post("/api/v1/auth/login", json={"email": "owner_a@test.com", "password": "testpass"})
+    old_refresh = login.cookies["kitcheniq_refresh"]
+    rotated = client.post("/api/v1/auth/refresh", json={"refresh_token": old_refresh})
+    assert rotated.status_code == 200
+    new_refresh = rotated.cookies["kitcheniq_refresh"]
+    assert new_refresh != old_refresh
+    replay = client.post("/api/v1/auth/refresh", json={"refresh_token": old_refresh})
+    assert replay.status_code == 401
+    assert client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {rotated.cookies['kitcheniq_access']}"}).status_code == 401

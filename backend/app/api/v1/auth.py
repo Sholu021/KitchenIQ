@@ -1,6 +1,7 @@
 import logging
 import os
 import secrets
+import uuid
 
 logger = logging.getLogger(__name__)
 from datetime import datetime, timedelta, timezone
@@ -13,9 +14,10 @@ from app.core.security import (
     create_refresh_token,
     verify_password,
     get_password_hash,
-    decode_token
+    decode_token,
+    REFRESH_TOKEN_EXPIRE_DAYS,
 )
-from app.models.models import Organization, User, AuditLog, Product, Recipe, Batch
+from app.models.models import Organization, User, AuditLog, Product, Recipe, Batch, AuthSessionRecord
 from app.api.v1.ai import is_demo_account
 from app.schemas.schemas import (
     RegisterOrgOwnerRequest,
@@ -45,6 +47,17 @@ def _set_auth_cookies(response: Response, access_token: str, refresh_token: str)
 def _clear_auth_cookies(response: Response) -> None:
     for name in (ACCESS_COOKIE_NAME, REFRESH_COOKIE_NAME, CSRF_COOKIE_NAME):
         response.delete_cookie(name, domain=COOKIE_DOMAIN, path="/")
+
+
+def _issue_auth_session(db: Session, user: User, response: Response) -> None:
+    session_id = str(uuid.uuid4())
+    token_id = str(uuid.uuid4())
+    expires_at = datetime.now(timezone.utc) + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
+    db.add(AuthSessionRecord(id=session_id, user_id=user.id, refresh_token_jti=token_id, expires_at=expires_at))
+    db.commit()
+    access = create_access_token(subject=user.id, session_id=session_id)
+    refresh = create_refresh_token(subject=user.id, session_id=session_id, token_id=token_id)
+    _set_auth_cookies(response, access, refresh)
 
 @router.post("/register", response_model=AuthSession, status_code=status.HTTP_201_CREATED)
 def register_organization_and_owner(
@@ -96,11 +109,7 @@ def register_organization_and_owner(
         db.commit()
         db.refresh(owner)
 
-        # Generate Tokens
-        access_token = create_access_token(subject=owner.id)
-        refresh_token = create_refresh_token(subject=owner.id)
-
-        _set_auth_cookies(response, access_token, refresh_token)
+        _issue_auth_session(db, owner, response)
         return AuthSession(role=owner.role, organization_id=owner.organization_id, user_name=owner.full_name)
 
     except HTTPException:
@@ -146,10 +155,7 @@ def login(
     db.add(audit)
     db.commit()
 
-    access_token = create_access_token(subject=user.id)
-    refresh_token = create_refresh_token(subject=user.id)
-
-    _set_auth_cookies(response, access_token, refresh_token)
+    _issue_auth_session(db, user, response)
     return AuthSession(role=user.role, organization_id=user.organization_id, user_name=user.full_name)
 
 
@@ -221,9 +227,7 @@ def demo_login(
     )
     db.commit()
 
-    access_token = create_access_token(subject=user.id)
-    refresh_token = create_refresh_token(subject=user.id)
-    _set_auth_cookies(response, access_token, refresh_token)
+    _issue_auth_session(db, user, response)
 
     return AuthSession(
         role=user.role,
@@ -233,58 +237,55 @@ def demo_login(
 
 
 @router.post("/refresh", response_model=AuthSession)
-def refresh_token(
-    req: RefreshTokenRequest,
-    request: Request,
-    response: Response,
-    db: Session = Depends(get_db)
-):
-    raw_refresh_token = req.refresh_token or request.cookies.get(REFRESH_COOKIE_NAME)
-    if not raw_refresh_token:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token missing")
-    payload = decode_token(raw_refresh_token)
+def refresh_token(req: RefreshTokenRequest, request: Request, response: Response, db: Session = Depends(get_db)):
+    raw = req.refresh_token or request.cookies.get(REFRESH_COOKIE_NAME)
+    payload = decode_token(raw) if raw else None
     if not payload or payload.get("type") != "refresh":
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid refresh token"
-        )
-    
-    user_id = payload.get("sub")
-
-    if user_id is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid token subject",
-        )
-
+        raise HTTPException(status_code=401, detail="Invalid refresh token")
+    sid, jti, sub = payload.get("sid"), payload.get("jti"), payload.get("sub")
     try:
-        user_id_int = int(user_id)
+        user_id = int(sub)
     except (TypeError, ValueError):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid token subject",
-        )
-
-    user = (
-        db.query(User)
-        .filter(User.id == user_id_int)
-        .first()
-    )
+        raise HTTPException(status_code=401, detail="Invalid token subject")
+    if not sid or not jti:
+        raise HTTPException(status_code=401, detail="Invalid refresh session")
+    session = db.query(AuthSessionRecord).filter(AuthSessionRecord.id == sid).with_for_update().first()
+    now = datetime.now(timezone.utc)
+    if not session or session.revoked_at is not None:
+        raise HTTPException(status_code=401, detail="Session is invalid or revoked")
+    expiry = session.expires_at if session.expires_at.tzinfo else session.expires_at.replace(tzinfo=timezone.utc)
+    if expiry <= now:
+        session.revoked_at = now
+        db.commit()
+        raise HTTPException(status_code=401, detail="Session has expired")
+    if session.user_id != user_id or session.refresh_token_jti != jti:
+        session.revoked_at = now
+        db.commit()
+        raise HTTPException(status_code=401, detail="Refresh token has already been used")
+    user = db.query(User).filter(User.id == user_id).first()
     if not user or not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User not found or inactive"
-        )
-
-    access_token = create_access_token(subject=user.id)
-    new_refresh_token = create_refresh_token(subject=user.id)
-
-    _set_auth_cookies(response, access_token, new_refresh_token)
+        session.revoked_at = now
+        db.commit()
+        raise HTTPException(status_code=401, detail="User not found or inactive")
+    next_jti = str(uuid.uuid4())
+    session.refresh_token_jti = next_jti
+    db.commit()
+    access = create_access_token(subject=user.id, session_id=sid)
+    refresh = create_refresh_token(subject=user.id, session_id=sid, token_id=next_jti)
+    _set_auth_cookies(response, access, refresh)
     return AuthSession(role=user.role, organization_id=user.organization_id, user_name=user.full_name)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-def logout(response: Response, current_user: User = Depends(get_current_user)):
+def logout(request: Request, response: Response, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    raw = request.headers.get("authorization", "").removeprefix("Bearer ").strip() or request.cookies.get(ACCESS_COOKIE_NAME, "")
+    payload = decode_token(raw) if raw else None
+    sid = payload.get("sid") if payload else None
+    if sid:
+        session = db.query(AuthSessionRecord).filter(AuthSessionRecord.id == sid, AuthSessionRecord.user_id == current_user.id, AuthSessionRecord.revoked_at.is_(None)).first()
+        if session:
+            session.revoked_at = datetime.now(timezone.utc)
+            db.commit()
     _clear_auth_cookies(response)
     return None
 

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.security import decode_token
-from app.models.models import User, Organization
+from app.models.models import User, Organization, AuthSessionRecord
 
 reusable_oauth2 = HTTPBearer(auto_error=False)
 
@@ -50,6 +50,21 @@ def get_current_user(
     if not payload or payload.get("type") != "access":
         raise credentials_exception
 
+    session_id = payload.get("sid")
+    if not session_id:
+        raise credentials_exception
+    auth_session = db.query(AuthSessionRecord).filter(
+        AuthSessionRecord.id == session_id,
+        AuthSessionRecord.revoked_at.is_(None),
+    ).first()
+    if not auth_session:
+        raise credentials_exception
+    session_expiry = auth_session.expires_at
+    if session_expiry.tzinfo is None:
+        session_expiry = session_expiry.replace(tzinfo=timezone.utc)
+    if session_expiry <= datetime.now(timezone.utc):
+        raise credentials_exception
+
     user_id = payload.get("sub")
     if user_id is None:
         raise credentials_exception
@@ -60,7 +75,7 @@ def get_current_user(
         raise credentials_exception
 
     user = db.query(User).filter(User.id == user_id_int).first()
-    if user is None:
+    if user is None or auth_session.user_id != user.id:
         raise credentials_exception
 
     if not user.is_active:
