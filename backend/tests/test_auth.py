@@ -319,3 +319,39 @@ def test_registration_rejects_weak_owner_password(client, db):
     assert db.query(Organization).filter(
         Organization.name == "Weak Password Kitchen"
     ).first() is None
+
+
+def test_cookie_refresh_keeps_csrf_stable_and_allows_grace_retry(client, seed_test_data):
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "owner_a@test.com", "password": "testpass"},
+    )
+    assert login.status_code == 200
+    old_refresh = login.cookies["kitcheniq_refresh"]
+    csrf = login.cookies["kitcheniq_csrf"]
+
+    rotated = client.post(
+        "/api/v1/auth/refresh",
+        json={},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert rotated.status_code == 200
+    assert rotated.cookies["kitcheniq_refresh"] != old_refresh
+    assert client.cookies.get("kitcheniq_csrf") == csrf
+
+    # Simulate an in-flight duplicate carrying the original refresh cookie
+    # and matching CSRF header after another request has completed rotation.
+    duplicate = client.post(
+        "/api/v1/auth/refresh",
+        json={},
+        headers={
+            "Cookie": f"kitcheniq_refresh={old_refresh}; kitcheniq_csrf={csrf}",
+            "X-CSRF-Token": csrf,
+        },
+    )
+    assert duplicate.status_code == 409
+    current_access = rotated.cookies["kitcheniq_access"]
+    assert client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {current_access}"},
+    ).status_code == 200
