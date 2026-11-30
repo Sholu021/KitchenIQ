@@ -237,7 +237,10 @@ def test_logout_revokes_copied_access_and_refresh_tokens(client, seed_test_data)
     login = client.post("/api/v1/auth/login", json={"email": "owner_a@test.com", "password": "testpass"})
     assert login.status_code == 200
     access, refresh = login.cookies["kitcheniq_access"], login.cookies["kitcheniq_refresh"]
-    out = client.post("/api/v1/auth/logout", headers={"X-CSRF-Token": login.cookies["kitcheniq_csrf"]})
+    out = client.post("/api/v1/auth/logout", headers={
+        "Authorization": f"bearer {access}",
+        "X-CSRF-Token": login.cookies["kitcheniq_csrf"],
+    })
     assert out.status_code == 204
     assert client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {access}"}).status_code == 401
     assert client.post("/api/v1/auth/refresh", json={"refresh_token": refresh}).status_code == 401
@@ -253,3 +256,16 @@ def test_refresh_rotates_token_and_replay_revokes_session(client, seed_test_data
     replay = client.post("/api/v1/auth/refresh", json={"refresh_token": old_refresh})
     assert replay.status_code == 401
     assert client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {rotated.cookies['kitcheniq_access']}"}).status_code == 401
+
+
+def test_cookie_refresh_requires_csrf_and_accepts_valid_token(client, seed_test_data):
+    login = client.post("/api/v1/auth/login", json={"email": "owner_a@test.com", "password": "testpass"})
+    assert login.status_code == 200
+    blocked = client.post("/api/v1/auth/refresh")
+    assert blocked.status_code == 403
+    assert blocked.json()["detail"] == "CSRF validation failed"
+    refreshed = client.post(
+        "/api/v1/auth/refresh",
+        headers={"X-CSRF-Token": login.cookies["kitcheniq_csrf"]},
+    )
+    assert refreshed.status_code == 200

@@ -238,7 +238,13 @@ def demo_login(
 
 @router.post("/refresh", response_model=AuthSession)
 def refresh_token(req: RefreshTokenRequest, request: Request, response: Response, db: Session = Depends(get_db)):
-    raw = req.refresh_token or request.cookies.get(REFRESH_COOKIE_NAME)
+    cookie_refresh = request.cookies.get(REFRESH_COOKIE_NAME)
+    if not req.refresh_token and cookie_refresh:
+        csrf_cookie = request.cookies.get(CSRF_COOKIE_NAME)
+        csrf_header = request.headers.get("X-CSRF-Token")
+        if not csrf_cookie or not csrf_header or not secrets.compare_digest(csrf_cookie, csrf_header):
+            raise HTTPException(status_code=403, detail="CSRF validation failed")
+    raw = req.refresh_token or cookie_refresh
     payload = decode_token(raw) if raw else None
     if not payload or payload.get("type") != "refresh":
         raise HTTPException(status_code=401, detail="Invalid refresh token")
@@ -278,7 +284,9 @@ def refresh_token(req: RefreshTokenRequest, request: Request, response: Response
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(request: Request, response: Response, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    raw = request.headers.get("authorization", "").removeprefix("Bearer ").strip() or request.cookies.get(ACCESS_COOKIE_NAME, "")
+    authorization = request.headers.get("authorization", "").strip().split()
+    bearer = authorization[1] if len(authorization) == 2 and authorization[0].lower() == "bearer" else ""
+    raw = bearer or request.cookies.get(ACCESS_COOKIE_NAME, "")
     payload = decode_token(raw) if raw else None
     sid = payload.get("sid") if payload else None
     if sid:

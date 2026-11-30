@@ -55,7 +55,10 @@ apiClient.interceptors.response.use(
         refreshPromise ??= axios.post(
           `${API_URL}/auth/refresh`,
           {},
-          { withCredentials: true }
+          {
+            withCredentials: true,
+            headers: getCsrfToken() ? { "X-CSRF-Token": getCsrfToken() } : {},
+          }
         ).finally(() => {
           refreshPromise = null;
         });
