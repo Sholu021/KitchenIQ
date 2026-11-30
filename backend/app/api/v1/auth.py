@@ -49,12 +49,15 @@ def _clear_auth_cookies(response: Response) -> None:
         response.delete_cookie(name, domain=COOKIE_DOMAIN, path="/")
 
 
+REFRESH_REPLAY_GRACE_SECONDS = 10
+
+
 def _issue_auth_session(db: Session, user: User, response: Response) -> None:
+    """Stage a session in the caller's transaction; caller commits all auth state together."""
     session_id = str(uuid.uuid4())
     token_id = str(uuid.uuid4())
     expires_at = datetime.now(timezone.utc) + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
     db.add(AuthSessionRecord(id=session_id, user_id=user.id, refresh_token_jti=token_id, expires_at=expires_at))
-    db.commit()
     access = create_access_token(subject=user.id, session_id=session_id)
     refresh = create_refresh_token(subject=user.id, session_id=session_id, token_id=token_id)
     _set_auth_cookies(response, access, refresh)
@@ -106,10 +109,9 @@ def register_organization_and_owner(
         )
         db.add(audit)
 
+        _issue_auth_session(db, owner, response)
         db.commit()
         db.refresh(owner)
-
-        _issue_auth_session(db, owner, response)
         return AuthSession(role=owner.role, organization_id=owner.organization_id, user_name=owner.full_name)
 
     except HTTPException:
@@ -153,9 +155,8 @@ def login(
         entity_id=user.id
     )
     db.add(audit)
-    db.commit()
-
     _issue_auth_session(db, user, response)
+    db.commit()
     return AuthSession(role=user.role, organization_id=user.organization_id, user_name=user.full_name)
 
 
@@ -225,9 +226,8 @@ def demo_login(
             entity_id=user.id,
         )
     )
-    db.commit()
-
     _issue_auth_session(db, user, response)
+    db.commit()
 
     return AuthSession(
         role=user.role,
@@ -264,17 +264,36 @@ def refresh_token(req: RefreshTokenRequest, request: Request, response: Response
         session.revoked_at = now
         db.commit()
         raise HTTPException(status_code=401, detail="Session has expired")
-    if session.user_id != user_id or session.refresh_token_jti != jti:
+    if session.user_id != user_id:
         session.revoked_at = now
         db.commit()
-        raise HTTPException(status_code=401, detail="Refresh token has already been used")
+        raise HTTPException(status_code=401, detail="Refresh session does not belong to this user")
+    if session.refresh_token_jti != jti:
+        previous_rotated_at = session.refresh_rotated_at
+        if previous_rotated_at and previous_rotated_at.tzinfo is None:
+            previous_rotated_at = previous_rotated_at.replace(tzinfo=timezone.utc)
+        is_recent_duplicate = (
+            session.previous_refresh_token_jti == jti
+            and previous_rotated_at is not None
+            and (now - previous_rotated_at).total_seconds() <= REFRESH_REPLAY_GRACE_SECONDS
+        )
+        if is_recent_duplicate:
+            raise HTTPException(
+                status_code=409,
+                detail="Refresh token was just rotated; retry with the latest session",
+            )
+        session.revoked_at = now
+        db.commit()
+        raise HTTPException(status_code=401, detail="Refresh token replay detected; session revoked")
     user = db.query(User).filter(User.id == user_id).first()
     if not user or not user.is_active:
         session.revoked_at = now
         db.commit()
         raise HTTPException(status_code=401, detail="User not found or inactive")
     next_jti = str(uuid.uuid4())
+    session.previous_refresh_token_jti = session.refresh_token_jti
     session.refresh_token_jti = next_jti
+    session.refresh_rotated_at = now
     db.commit()
     access = create_access_token(subject=user.id, session_id=sid)
     refresh = create_refresh_token(subject=user.id, session_id=sid, token_id=next_jti)
