@@ -291,12 +291,14 @@ def refresh_token(req: RefreshTokenRequest, request: Request, response: Response
         db.commit()
         raise HTTPException(status_code=401, detail="User not found or inactive")
     next_jti = str(uuid.uuid4())
+    # Generate replacement tokens before committing the rotation. If signing
+    # fails, the transaction can roll back and the presented refresh token remains valid.
+    access = create_access_token(subject=user.id, session_id=sid)
+    refresh = create_refresh_token(subject=user.id, session_id=sid, token_id=next_jti)
     session.previous_refresh_token_jti = session.refresh_token_jti
     session.refresh_token_jti = next_jti
     session.refresh_rotated_at = now
     db.commit()
-    access = create_access_token(subject=user.id, session_id=sid)
-    refresh = create_refresh_token(subject=user.id, session_id=sid, token_id=next_jti)
     _set_auth_cookies(response, access, refresh)
     return AuthSession(role=user.role, organization_id=user.organization_id, user_name=user.full_name)
 
