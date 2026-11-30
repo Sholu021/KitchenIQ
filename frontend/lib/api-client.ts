@@ -66,7 +66,11 @@ apiClient.interceptors.response.use(
         await refreshPromise;
         return apiClient(originalRequest);
       } catch (refreshError) {
-        clearAuth();
+        // A 409 means another tab has just rotated the shared cookie session.
+        // Preserve local auth state; only terminal refresh failures clear it.
+        if (!axios.isAxiosError(refreshError) || refreshError.response?.status !== 409) {
+          clearAuth();
+        }
         return Promise.reject(refreshError);
       }
     }
