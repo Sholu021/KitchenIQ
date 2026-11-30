@@ -303,3 +303,19 @@ def test_cookie_refresh_requires_csrf_and_accepts_valid_token(client, seed_test_
         headers={"X-CSRF-Token": login.cookies["kitcheniq_csrf"]},
     )
     assert refreshed.status_code == 200
+
+
+def test_registration_rejects_weak_owner_password(client, db):
+    response = client.post(
+        "/api/v1/auth/register",
+        json={
+            "organization_name": "Weak Password Kitchen",
+            "owner_name": "Weak Owner",
+            "owner_email": "weak-owner@test.com",
+            "owner_password": "weakpass",
+        },
+    )
+    assert response.status_code == 422
+    assert db.query(Organization).filter(
+        Organization.name == "Weak Password Kitchen"
+    ).first() is None
