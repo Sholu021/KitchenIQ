@@ -49,7 +49,7 @@ def postgres_app():
         user = User(
             organization_id=org.id,
             full_name="Refresh Test Owner",
-            email="refresh-postgres@test.invalid",
+            email="refresh-postgres@example.com",
             hashed_password=get_password_hash("testpass"),
             role="Owner",
             is_active=True,
@@ -77,7 +77,7 @@ def test_concurrent_refresh_requests_serialize_on_postgres_row_lock(postgres_app
             login = await client.post(
                 "/api/v1/auth/login",
                 json={
-                    "email": "refresh-postgres@test.invalid",
+                    "email": "refresh-postgres@example.com",
                     "password": "testpass",
                 },
             )
