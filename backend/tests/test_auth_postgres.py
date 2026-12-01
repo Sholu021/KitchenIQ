@@ -9,6 +9,7 @@ import os
 import httpx
 import pytest
 from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 from app.core.database import Base, get_db
@@ -17,6 +18,32 @@ from app.main import app
 from app.models.models import Organization, User, AuthSessionRecord
 
 POSTGRES_URL = os.getenv("TEST_POSTGRES_URL")
+
+
+def _assert_disposable_test_database(test_url: str) -> None:
+    """Refuse destructive schema cleanup unless this is clearly a test database."""
+    test_db = make_url(test_url)
+    database_name = (test_db.database or "").lower()
+    if not database_name.endswith(("_test", "_testing")):
+        raise RuntimeError(
+            "Refusing PostgreSQL integration tests: TEST_POSTGRES_URL must target "
+            "a dedicated database whose name ends in '_test' or '_testing'."
+        )
+
+    production_url = os.getenv("DATABASE_URL")
+    if production_url:
+        production_db = make_url(production_url)
+        same_database = (
+            test_db.drivername == production_db.drivername
+            and test_db.host == production_db.host
+            and test_db.port == production_db.port
+            and test_db.database == production_db.database
+        )
+        if same_database:
+            raise RuntimeError(
+                "Refusing PostgreSQL integration tests: TEST_POSTGRES_URL points "
+                "to the configured DATABASE_URL database."
+            )
 pytestmark = pytest.mark.skipif(
     not POSTGRES_URL,
     reason="TEST_POSTGRES_URL is required for PostgreSQL concurrency coverage",
@@ -25,6 +52,7 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture(scope="module")
 def postgres_app():
+    _assert_disposable_test_database(POSTGRES_URL)
     engine = create_engine(POSTGRES_URL, pool_pre_ping=True)
     TestingSession = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
