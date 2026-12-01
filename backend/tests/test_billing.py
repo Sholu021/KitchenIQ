@@ -12,7 +12,7 @@ def _signed_payload(payload: dict, secret: str) -> tuple[str, str]:
     return body.decode(), signature
 
 
-def test_webhook_rejects_invalid_signature(client, monkeypatch):
+def test_webhook_rejects_invalid_signature(client, monkeypatch, caplog):
     monkeypatch.setenv("RAZORPAY_WEBHOOK_SECRET", "test-secret")
 
     response = client.post(
@@ -23,6 +23,8 @@ def test_webhook_rejects_invalid_signature(client, monkeypatch):
 
     assert response.status_code == 400
     assert response.json()["detail"] == "Invalid webhook signature"
+    assert "test-secret" not in caplog.text
+    assert "secret_sha256" not in caplog.text
 
 
 def test_webhook_activates_subscription_and_is_idempotent(
