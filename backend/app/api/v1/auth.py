@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response, Request, status
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_db, get_current_user, require_owner, CSRF_COOKIE_NAME, ACCESS_COOKIE_NAME, REFRESH_COOKIE_NAME
+from app.core.rate_limit import limiter
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -72,8 +73,10 @@ def _issue_auth_session(db: Session, user: User, response: Response) -> None:
     _set_auth_cookies(response, access, refresh)
 
 @router.post("/register", response_model=AuthSession, status_code=status.HTTP_201_CREATED)
+@limiter.limit("3/hour")
 def register_organization_and_owner(
     req: RegisterOrgOwnerRequest,
+    request: Request,
     response: Response,
     db: Session = Depends(get_db)
 ):
@@ -136,8 +139,10 @@ def register_organization_and_owner(
         )
 
 @router.post("/login", response_model=AuthSession)
+@limiter.limit("5/minute")
 def login(
     req: LoginRequest,
+    request: Request,
     response: Response,
     db: Session = Depends(get_db)
 ):
@@ -170,7 +175,9 @@ def login(
 
 
 @router.post("/demo", response_model=AuthSession)
+@limiter.limit("10/minute")
 def demo_login(
+    request: Request,
     response: Response,
     db: Session = Depends(get_db),
 ):
