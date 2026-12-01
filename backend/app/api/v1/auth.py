@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import os
 import secrets
@@ -276,6 +277,8 @@ def refresh_token(req: RefreshTokenRequest, request: Request, response: Response
         session.revoked_at = now
         db.commit()
         raise HTTPException(status_code=401, detail="Refresh session does not belong to this user")
+    # Emit one-way fingerprints only: never log JWTs, raw JTIs, or session IDs.
+    fingerprint = lambda value: hashlib.sha256(value.encode("utf-8")).hexdigest()[:12]
     if session.refresh_token_jti != jti:
         previous_rotated_at = session.refresh_rotated_at
         if previous_rotated_at and previous_rotated_at.tzinfo is None:
@@ -284,6 +287,14 @@ def refresh_token(req: RefreshTokenRequest, request: Request, response: Response
             session.previous_refresh_token_jti == jti
             and previous_rotated_at is not None
             and (now - previous_rotated_at).total_seconds() <= REFRESH_REPLAY_GRACE_SECONDS
+        )
+        logger.warning(
+            "Refresh token mismatch: session=%s presented_jti=%s current_jti=%s previous_jti=%s recent_duplicate=%s",
+            fingerprint(sid),
+            fingerprint(jti),
+            fingerprint(session.refresh_token_jti),
+            fingerprint(session.previous_refresh_token_jti) if session.previous_refresh_token_jti else "none",
+            is_recent_duplicate,
         )
         if is_recent_duplicate:
             raise HTTPException(
@@ -298,6 +309,11 @@ def refresh_token(req: RefreshTokenRequest, request: Request, response: Response
         session.revoked_at = now
         db.commit()
         raise HTTPException(status_code=401, detail="User not found or inactive")
+    logger.info(
+        "Refresh token accepted: session=%s presented_jti=%s",
+        fingerprint(sid),
+        fingerprint(jti),
+    )
     next_jti = str(uuid.uuid4())
     # Generate replacement tokens before committing the rotation. If signing
     # fails, the transaction can roll back and the presented refresh token remains valid.
