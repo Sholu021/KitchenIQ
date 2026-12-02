@@ -1,6 +1,8 @@
+import hashlib
 import logging
 import os
 import secrets
+import uuid
 
 logger = logging.getLogger(__name__)
 from datetime import datetime, timedelta, timezone
@@ -13,9 +15,10 @@ from app.core.security import (
     create_refresh_token,
     verify_password,
     get_password_hash,
-    decode_token
+    decode_token,
+    REFRESH_TOKEN_EXPIRE_DAYS,
 )
-from app.models.models import Organization, User, AuditLog, Product, Recipe, Batch
+from app.models.models import Organization, User, AuditLog, Product, Recipe, Batch, AuthSessionRecord
 from app.api.v1.ai import is_demo_account
 from app.schemas.schemas import (
     RegisterOrgOwnerRequest,
@@ -29,14 +32,22 @@ from app.schemas.schemas import (
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
-COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() == "true"
+COOKIE_SECURE = os.getenv("COOKIE_SECURE", "true").strip().lower() == "true"
 COOKIE_SAMESITE = os.getenv("COOKIE_SAMESITE", "lax")
 COOKIE_DOMAIN = os.getenv("COOKIE_DOMAIN") or None
 ACCESS_COOKIE_MAX_AGE = 15 * 60
 REFRESH_COOKIE_MAX_AGE = 30 * 24 * 60 * 60
 
-def _set_auth_cookies(response: Response, access_token: str, refresh_token: str) -> None:
-    csrf_token = secrets.token_urlsafe(32)
+def _set_auth_cookies(
+    response: Response,
+    access_token: str,
+    refresh_token: str,
+    csrf_token: str | None = None,
+) -> None:
+    # Keep the CSRF token stable while rotating refresh credentials. This
+    # allows concurrent cookie-refresh requests to pass CSRF validation and
+    # reach the bounded refresh-token replay/grace handling below.
+    csrf_token = csrf_token or secrets.token_urlsafe(32)
     common = {"secure": COOKIE_SECURE, "httponly": True, "samesite": COOKIE_SAMESITE, "domain": COOKIE_DOMAIN, "path": "/"}
     response.set_cookie(ACCESS_COOKIE_NAME, access_token, max_age=ACCESS_COOKIE_MAX_AGE, **common)
     response.set_cookie(REFRESH_COOKIE_NAME, refresh_token, max_age=REFRESH_COOKIE_MAX_AGE, **common)
@@ -45,6 +56,20 @@ def _set_auth_cookies(response: Response, access_token: str, refresh_token: str)
 def _clear_auth_cookies(response: Response) -> None:
     for name in (ACCESS_COOKIE_NAME, REFRESH_COOKIE_NAME, CSRF_COOKIE_NAME):
         response.delete_cookie(name, domain=COOKIE_DOMAIN, path="/")
+
+
+REFRESH_REPLAY_GRACE_SECONDS = 10
+
+
+def _issue_auth_session(db: Session, user: User, response: Response) -> None:
+    """Stage a session in the caller's transaction; caller commits all auth state together."""
+    session_id = str(uuid.uuid4())
+    token_id = str(uuid.uuid4())
+    expires_at = datetime.now(timezone.utc) + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
+    db.add(AuthSessionRecord(id=session_id, user_id=user.id, refresh_token_jti=token_id, expires_at=expires_at))
+    access = create_access_token(subject=user.id, session_id=session_id)
+    refresh = create_refresh_token(subject=user.id, session_id=session_id, token_id=token_id)
+    _set_auth_cookies(response, access, refresh)
 
 @router.post("/register", response_model=AuthSession, status_code=status.HTTP_201_CREATED)
 def register_organization_and_owner(
@@ -93,14 +118,9 @@ def register_organization_and_owner(
         )
         db.add(audit)
 
+        _issue_auth_session(db, owner, response)
         db.commit()
         db.refresh(owner)
-
-        # Generate Tokens
-        access_token = create_access_token(subject=owner.id)
-        refresh_token = create_refresh_token(subject=owner.id)
-
-        _set_auth_cookies(response, access_token, refresh_token)
         return AuthSession(role=owner.role, organization_id=owner.organization_id, user_name=owner.full_name)
 
     except HTTPException:
@@ -144,12 +164,8 @@ def login(
         entity_id=user.id
     )
     db.add(audit)
+    _issue_auth_session(db, user, response)
     db.commit()
-
-    access_token = create_access_token(subject=user.id)
-    refresh_token = create_refresh_token(subject=user.id)
-
-    _set_auth_cookies(response, access_token, refresh_token)
     return AuthSession(role=user.role, organization_id=user.organization_id, user_name=user.full_name)
 
 
@@ -219,11 +235,8 @@ def demo_login(
             entity_id=user.id,
         )
     )
+    _issue_auth_session(db, user, response)
     db.commit()
-
-    access_token = create_access_token(subject=user.id)
-    refresh_token = create_refresh_token(subject=user.id)
-    _set_auth_cookies(response, access_token, refresh_token)
 
     return AuthSession(
         role=user.role,
@@ -233,58 +246,99 @@ def demo_login(
 
 
 @router.post("/refresh", response_model=AuthSession)
-def refresh_token(
-    req: RefreshTokenRequest,
-    request: Request,
-    response: Response,
-    db: Session = Depends(get_db)
-):
-    raw_refresh_token = req.refresh_token or request.cookies.get(REFRESH_COOKIE_NAME)
-    if not raw_refresh_token:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token missing")
-    payload = decode_token(raw_refresh_token)
+def refresh_token(req: RefreshTokenRequest, request: Request, response: Response, db: Session = Depends(get_db)):
+    cookie_refresh = request.cookies.get(REFRESH_COOKIE_NAME)
+    if not req.refresh_token and cookie_refresh:
+        csrf_cookie = request.cookies.get(CSRF_COOKIE_NAME)
+        csrf_header = request.headers.get("X-CSRF-Token")
+        if not csrf_cookie or not csrf_header or not secrets.compare_digest(csrf_cookie, csrf_header):
+            raise HTTPException(status_code=403, detail="CSRF validation failed")
+    raw = req.refresh_token or cookie_refresh
+    payload = decode_token(raw) if raw else None
     if not payload or payload.get("type") != "refresh":
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid refresh token"
-        )
-    
-    user_id = payload.get("sub")
-
-    if user_id is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid token subject",
-        )
-
+        raise HTTPException(status_code=401, detail="Invalid refresh token")
+    sid, jti, sub = payload.get("sid"), payload.get("jti"), payload.get("sub")
     try:
-        user_id_int = int(user_id)
+        user_id = int(sub)
     except (TypeError, ValueError):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid token subject",
+        raise HTTPException(status_code=401, detail="Invalid token subject")
+    if not sid or not jti:
+        raise HTTPException(status_code=401, detail="Invalid refresh session")
+    session = db.query(AuthSessionRecord).filter(AuthSessionRecord.id == sid).with_for_update().first()
+    now = datetime.now(timezone.utc)
+    if not session or session.revoked_at is not None:
+        raise HTTPException(status_code=401, detail="Session is invalid or revoked")
+    expiry = session.expires_at if session.expires_at.tzinfo else session.expires_at.replace(tzinfo=timezone.utc)
+    if expiry <= now:
+        session.revoked_at = now
+        db.commit()
+        raise HTTPException(status_code=401, detail="Session has expired")
+    if session.user_id != user_id:
+        session.revoked_at = now
+        db.commit()
+        raise HTTPException(status_code=401, detail="Refresh session does not belong to this user")
+    # Emit one-way fingerprints only: never log JWTs, raw JTIs, or session IDs.
+    fingerprint = lambda value: hashlib.sha256(value.encode("utf-8")).hexdigest()[:12]
+    if session.refresh_token_jti != jti:
+        previous_rotated_at = session.refresh_rotated_at
+        if previous_rotated_at and previous_rotated_at.tzinfo is None:
+            previous_rotated_at = previous_rotated_at.replace(tzinfo=timezone.utc)
+        is_recent_duplicate = (
+            session.previous_refresh_token_jti == jti
+            and previous_rotated_at is not None
+            and (now - previous_rotated_at).total_seconds() <= REFRESH_REPLAY_GRACE_SECONDS
         )
-
-    user = (
-        db.query(User)
-        .filter(User.id == user_id_int)
-        .first()
-    )
+        logger.warning(
+            "Refresh token mismatch: session=%s presented_jti=%s current_jti=%s previous_jti=%s recent_duplicate=%s",
+            fingerprint(sid),
+            fingerprint(jti),
+            fingerprint(session.refresh_token_jti),
+            fingerprint(session.previous_refresh_token_jti) if session.previous_refresh_token_jti else "none",
+            is_recent_duplicate,
+        )
+        if is_recent_duplicate:
+            raise HTTPException(
+                status_code=409,
+                detail="Refresh token was just rotated; retry with the latest session",
+            )
+        session.revoked_at = now
+        db.commit()
+        raise HTTPException(status_code=401, detail="Refresh token replay detected; session revoked")
+    user = db.query(User).filter(User.id == user_id).first()
     if not user or not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User not found or inactive"
-        )
-
-    access_token = create_access_token(subject=user.id)
-    new_refresh_token = create_refresh_token(subject=user.id)
-
-    _set_auth_cookies(response, access_token, new_refresh_token)
+        session.revoked_at = now
+        db.commit()
+        raise HTTPException(status_code=401, detail="User not found or inactive")
+    logger.info(
+        "Refresh token accepted: session=%s presented_jti=%s",
+        fingerprint(sid),
+        fingerprint(jti),
+    )
+    next_jti = str(uuid.uuid4())
+    # Generate replacement tokens before committing the rotation. If signing
+    # fails, the transaction can roll back and the presented refresh token remains valid.
+    access = create_access_token(subject=user.id, session_id=sid)
+    refresh = create_refresh_token(subject=user.id, session_id=sid, token_id=next_jti)
+    session.previous_refresh_token_jti = session.refresh_token_jti
+    session.refresh_token_jti = next_jti
+    session.refresh_rotated_at = now
+    db.commit()
+    _set_auth_cookies(response, access, refresh, csrf_token=request.cookies.get(CSRF_COOKIE_NAME))
     return AuthSession(role=user.role, organization_id=user.organization_id, user_name=user.full_name)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-def logout(response: Response, current_user: User = Depends(get_current_user)):
+def logout(request: Request, response: Response, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    authorization = request.headers.get("authorization", "").strip().split()
+    bearer = authorization[1] if len(authorization) == 2 and authorization[0].lower() == "bearer" else ""
+    raw = bearer or request.cookies.get(ACCESS_COOKIE_NAME, "")
+    payload = decode_token(raw) if raw else None
+    sid = payload.get("sid") if payload else None
+    if sid:
+        session = db.query(AuthSessionRecord).filter(AuthSessionRecord.id == sid, AuthSessionRecord.user_id == current_user.id, AuthSessionRecord.revoked_at.is_(None)).first()
+        if session:
+            session.revoked_at = datetime.now(timezone.utc)
+            db.commit()
     _clear_auth_cookies(response)
     return None
 

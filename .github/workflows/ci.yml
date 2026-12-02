@@ -10,11 +10,26 @@ jobs:
   backend:
     name: Backend tests
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: kitcheniq_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d kitcheniq_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     defaults:
       run:
         working-directory: backend
     env:
       DATABASE_URL: sqlite:///./ci.db
+      TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/kitcheniq_test
       JWT_SECRET: ci-only-test-secret
       RAZORPAY_KEY_ID: ci-test-key
       RAZORPAY_KEY_SECRET: ci-test-secret

@@ -969,3 +969,15 @@ class ScheduledReport(Base):
         DateTime,
         server_default=func.now(),
     )
+
+class AuthSessionRecord(Base):
+    """Persistent session state for JWT revocation and refresh rotation."""
+    __tablename__ = "auth_sessions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    refresh_token_jti: Mapped[str] = mapped_column(String(36), nullable=False, unique=True)
+    previous_refresh_token_jti: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    refresh_rotated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

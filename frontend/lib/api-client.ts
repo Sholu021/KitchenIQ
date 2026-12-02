@@ -52,18 +52,36 @@ apiClient.interceptors.response.use(
       originalRequest._retry = true;
 
       try {
-        refreshPromise ??= axios.post(
-          `${API_URL}/auth/refresh`,
-          {},
-          { withCredentials: true }
-        ).finally(() => {
+        const refresh = () =>
+          axios.post(`${API_URL}/auth/refresh`, {}, {
+            withCredentials: true,
+            headers: getCsrfToken() ? { "X-CSRF-Token": getCsrfToken() } : {},
+          });
+
+        // Share the entire bounded retry sequence across requests in this tab.
+        refreshPromise ??= (async () => {
+          try {
+            await refresh();
+          } catch (refreshError) {
+            // Another tab may have rotated the shared cookie. Give its response
+            // time to update the browser cookie, then retry refresh exactly once.
+            if (!axios.isAxiosError(refreshError) || refreshError.response?.status !== 409) {
+              throw refreshError;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 250));
+            await refresh();
+          }
+        })().finally(() => {
           refreshPromise = null;
         });
 
         await refreshPromise;
         return apiClient(originalRequest);
       } catch (refreshError) {
-        clearAuth();
+        // A second 409 is still a conflict, not proof that the session is invalid.
+        if (!axios.isAxiosError(refreshError) || refreshError.response?.status !== 409) {
+          clearAuth();
+        }
         return Promise.reject(refreshError);
       }
     }
