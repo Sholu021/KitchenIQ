@@ -1,6 +1,7 @@
 from sqlalchemy.orm import Session
 from datetime import date, timedelta, datetime, UTC
 from sqlalchemy import func
+from sqlalchemy.orm import joinedload
 
 from app.models.models import (
     Product,
@@ -171,6 +172,7 @@ def get_dead_stock(
             Batch.organization_id == organization_id,
             Batch.remaining_quantity > 0,
         )
+        .options(joinedload(Batch.product))
         .all()
     )
 
