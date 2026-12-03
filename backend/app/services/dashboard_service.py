@@ -1,5 +1,5 @@
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import case, func
 from datetime import date, datetime, time, timedelta, UTC
 from zoneinfo import ZoneInfo
 from app.models.models import (
@@ -154,32 +154,27 @@ def dashboard_overview(
         organization_id=organization_id,
     )
 
-    draft_pos = (
-        db.query(func.count(PurchaseOrder.id))
-        .filter(
-            PurchaseOrder.organization_id == organization_id,
-            PurchaseOrder.status == "DRAFT",
+    po_counts = (
+        db.query(
+            func.coalesce(
+                func.sum(case((PurchaseOrder.status == "DRAFT", 1), else_=0)),
+                0,
+            ).label("draft"),
+            func.coalesce(
+                func.sum(case((PurchaseOrder.status == "PENDING_APPROVAL", 1), else_=0)),
+                0,
+            ).label("pending_approval"),
+            func.coalesce(
+                func.sum(case((PurchaseOrder.status == "SENT", 1), else_=0)),
+                0,
+            ).label("sent"),
         )
-        .scalar()
+        .filter(PurchaseOrder.organization_id == organization_id)
+        .one()
     )
-
-    pending_pos = (
-        db.query(func.count(PurchaseOrder.id))
-        .filter(
-            PurchaseOrder.organization_id == organization_id,
-            PurchaseOrder.status == "PENDING_APPROVAL",
-        )
-        .scalar()
-    )
-
-    sent_pos = (
-        db.query(func.count(PurchaseOrder.id))
-        .filter(
-            PurchaseOrder.organization_id == organization_id,
-            PurchaseOrder.status == "SENT",
-        )
-        .scalar()
-    )
+    draft_pos = int(po_counts.draft or 0)
+    pending_pos = int(po_counts.pending_approval or 0)
+    sent_pos = int(po_counts.sent or 0)
 
     today = get_ist_today()
     today_start, tomorrow_start = get_ist_date_bounds(today)
@@ -187,59 +182,49 @@ def dashboard_overview(
     month_start = get_ist_month_bounds(today)[0]
     now_utc = datetime.now(UTC)
 
-    sales_today = (
-        db.query(func.coalesce(func.sum(Sale.total_amount), 0))
-        .filter(
-            Sale.organization_id == organization_id,
-            Sale.sale_date >= today_start,
-            Sale.sale_date < tomorrow_start,
-            Sale.sale_date < now_utc,
-        )
-        .scalar()
-        or 0
+    today_sales_filter = (
+        (Sale.sale_date >= today_start)
+        & (Sale.sale_date < tomorrow_start)
+        & (Sale.sale_date < now_utc)
+    )
+    week_sales_filter = (
+        (Sale.sale_date >= week_start)
+        & (Sale.sale_date < tomorrow_start)
+        & (Sale.sale_date < now_utc)
+    )
+    month_sales_filter = (
+        (Sale.sale_date >= month_start)
+        & (Sale.sale_date < now_utc)
     )
 
-    sales_week = (
-        db.query(func.coalesce(func.sum(Sale.total_amount), 0))
-        .filter(
-            Sale.organization_id == organization_id,
-            Sale.sale_date >= week_start,
-            Sale.sale_date < tomorrow_start,
-            Sale.sale_date < now_utc,
+    sales_metrics = (
+        db.query(
+            func.coalesce(
+                func.sum(case((today_sales_filter, Sale.total_amount), else_=0)),
+                0,
+            ).label("sales_today"),
+            func.coalesce(
+                func.sum(case((week_sales_filter, Sale.total_amount), else_=0)),
+                0,
+            ).label("sales_week"),
+            func.coalesce(
+                func.sum(case((month_sales_filter, Sale.total_amount), else_=0)),
+                0,
+            ).label("sales_month"),
+            func.coalesce(
+                func.sum(case((today_sales_filter, 1), else_=0)),
+                0,
+            ).label("orders_today"),
+            func.coalesce(func.sum(Sale.gross_profit), 0).label("gross_profit"),
         )
-        .scalar()
-        or 0
+        .filter(Sale.organization_id == organization_id)
+        .one()
     )
-
-    sales_month = (
-        db.query(func.coalesce(func.sum(Sale.total_amount), 0))
-        .filter(
-            Sale.organization_id == organization_id,
-            Sale.sale_date >= month_start,
-            Sale.sale_date < now_utc,
-        )
-        .scalar()
-        or 0
-    )
-
-    orders_today = (
-        db.query(func.count(Sale.id))
-        .filter(
-            Sale.organization_id == organization_id,
-            Sale.sale_date >= today_start,
-            Sale.sale_date < tomorrow_start,
-            Sale.sale_date < now_utc,
-        )
-        .scalar()
-        or 0
-    )
-    gross_profit = (
-        db.query(func.coalesce(func.sum(Sale.gross_profit), 0))
-        .filter(
-            Sale.organization_id == organization_id,
-        )
-        .scalar()
-    )
+    sales_today = sales_metrics.sales_today or 0
+    sales_week = sales_metrics.sales_week or 0
+    sales_month = sales_metrics.sales_month or 0
+    orders_today = int(sales_metrics.orders_today or 0)
+    gross_profit = sales_metrics.gross_profit or 0
 
     return {
         "inventory": {
