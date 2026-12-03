@@ -79,3 +79,71 @@ def test_executive_summary_query_count_with_real_services_and_tenant_scope(
     assert result["total_products"] == 1
     assert result["inventory_value"] == 10.0
     assert result["low_stock_products"] == 0
+
+
+
+def test_inventory_valuation_subphases_preserve_fefo_result(db, seed_test_data, caplog):
+    from datetime import date, datetime, timedelta
+
+    from app.models.models import Batch, Product
+    from app.services.analytics_service import calculate_inventory_value
+
+    organization_id = seed_test_data["org_a_id"]
+    product = Product(
+        organization_id=organization_id,
+        name="FEFO Test Flour",
+        unit="kg",
+        current_stock=10,
+        cost_price=2,
+        is_finished_product=False,
+    )
+    db.add(product)
+    db.flush()
+
+    db.add_all(
+        [
+            Batch(
+                organization_id=organization_id,
+                product_id=product.id,
+                batch_number="FEFO-OLDER",
+                expiry_date=date.today() + timedelta(days=2),
+                quantity=4,
+                remaining_quantity=4,
+                purchase_price=3,
+                received_at=datetime.now(),
+            ),
+            Batch(
+                organization_id=organization_id,
+                product_id=product.id,
+                batch_number="FEFO-LATER",
+                expiry_date=date.today() + timedelta(days=10),
+                quantity=10,
+                remaining_quantity=10,
+                purchase_price=5,
+                received_at=datetime.now(),
+            ),
+        ]
+    )
+    db.commit()
+
+    with caplog.at_level("INFO", logger="app.services.analytics_service"):
+        result = calculate_inventory_value(db=db, organization_id=organization_id)
+
+    assert result == {
+        "inventory_value": 42.0,
+        "raw_material_value": 42.0,
+        "finished_goods_value": 0.0,
+        "active_batches": 2,
+        "total_units": 10.0,
+    }
+
+    for phase in (
+        "product_query_fetch",
+        "batch_query_fetch",
+        "batch_grouping",
+        "fefo_valuation",
+    ):
+        assert (
+            f"INVENTORY_VALUATION_PHASE phase={phase} elapsed_ms="
+            in caplog.text
+        )
