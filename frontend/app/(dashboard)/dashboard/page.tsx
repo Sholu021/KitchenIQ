@@ -27,7 +27,7 @@ import Link from 'next/link';
 import { useRouter } from "next/navigation";
 import {
   getExecutiveSummary,
-  getDashboardSummary,
+  getRecentActivity,
   getDashboardOverview,
   getProfitSummary,
   getSalesTrend,
@@ -132,9 +132,9 @@ export default function DashboardPage() {
     queryFn: getDashboardOverview,
   });
 
-  const { data: dashboardSummary } = useQuery({
-    queryKey: ["dashboard-summary"],
-    queryFn: getDashboardSummary,
+  const { data: recentActivityData } = useQuery({
+    queryKey: ["recent-activity"],
+    queryFn: getRecentActivity,
   });
 
   console.log("Loading:", profitLoading);
@@ -175,8 +175,8 @@ export default function DashboardPage() {
     ? topSellingRecipesData
     : [];
 
-  const recentActivity = Array.isArray(dashboardSummary?.recent_activity)
-    ? dashboardSummary.recent_activity
+  const recentActivity = Array.isArray(recentActivityData)
+    ? recentActivityData
     : [];
 
   const lowStockItems = Array.isArray(lowStockData)
