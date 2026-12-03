@@ -1,4 +1,5 @@
-from datetime import datetime, timedelta, UTC
+from datetime import datetime, timedelta, UTC, time
+from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
@@ -9,20 +10,39 @@ def sales_trend(
     db: Session,
     organization_id: int,
     days: int = 30,
+    calendar_day: bool = False,
 ):
-    start_date = datetime.now(UTC) - timedelta(days=days)
+    if calendar_day:
+        # KitchenIQ currently targets India; calculate the business day in IST,
+        # then convert its half-open boundaries to UTC for timestamp storage.
+        business_timezone = ZoneInfo("Asia/Kolkata")
+        local_today = datetime.now(business_timezone).date()
+        local_start = datetime.combine(
+            local_today,
+            time.min,
+            tzinfo=business_timezone,
+        )
+        local_end = local_start + timedelta(days=1)
+        start_date = local_start.astimezone(UTC)
+        end_date = local_end.astimezone(UTC)
+    else:
+        start_date = datetime.now(UTC) - timedelta(days=days)
+        end_date = None
+
+    query = db.query(
+        func.date(Sale.sale_date).label("date"),
+        func.sum(Sale.total_amount).label("revenue"),
+        func.sum(Sale.gross_profit).label("profit"),
+        func.count(Sale.id).label("orders"),
+    ).filter(
+        Sale.organization_id == organization_id,
+        Sale.sale_date >= start_date,
+    )
+    if end_date is not None:
+        query = query.filter(Sale.sale_date < end_date)
 
     rows = (
-        db.query(
-            func.date(Sale.sale_date).label("date"),
-            func.sum(Sale.total_amount).label("revenue"),
-            func.sum(Sale.gross_profit).label("profit"),
-            func.count(Sale.id).label("orders"),
-        )
-        .filter(
-            Sale.organization_id == organization_id,
-            Sale.sale_date >= start_date,
-        )
+        query
         .group_by(
             func.date(Sale.sale_date),
         )
