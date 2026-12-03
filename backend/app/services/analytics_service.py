@@ -93,10 +93,15 @@ def calculate_inventory_value(
 def calculate_inventory_health_score(
     db: Session,
     organization_id: int,
+    low_stock_products: list | None = None,
 ):
-    low_stock = get_low_stock_products(
-        db=db,
-        organization_id=organization_id,
+    low_stock = (
+        low_stock_products
+        if low_stock_products is not None
+        else get_low_stock_products(
+            db=db,
+            organization_id=organization_id,
+        )
     )
 
     expiring = get_expiring_batches(
