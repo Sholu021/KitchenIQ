@@ -69,4 +69,5 @@ def test_profit_summary_uses_two_aggregates_and_preserves_org_scope(db):
     }
     assert result["today"] == expected
     assert result["month"] == expected
-    assert len(statements) == 2
+    # One organization-context lookup plus the two period aggregates.
+    assert len(statements) == 3
