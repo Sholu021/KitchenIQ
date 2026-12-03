@@ -3,7 +3,7 @@ from sqlalchemy import event
 from app.models.models import Organization
 from app.services.analytics_service import demand_forecast
 
-from test_dashboard_performance_regressions import _product
+from app.models.models import Product
 
 
 def test_demand_forecast_select_count_does_not_grow_with_product_count(db):
@@ -11,8 +11,19 @@ def test_demand_forecast_select_count_does_not_grow_with_product_count(db):
     db.add(organization)
     db.flush()
 
-    for index in range(25):
-        _product(db, organization.id, f"Ingredient {index:02d}")
+    db.add_all([
+        Product(
+            organization_id=organization.id,
+            name=f"Ingredient {index:02d}",
+            unit="kg",
+            current_stock=20,
+            reorder_level=2,
+            cost_price=10,
+            selling_price=15,
+            is_finished_product=False,
+        )
+        for index in range(25)
+    ])
     db.commit()
 
     statements = []
