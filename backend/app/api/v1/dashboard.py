@@ -19,6 +19,9 @@ from app.models.models import (
 from app.services.executive_dashboard_service import (
     executive_dashboard,
 )
+from app.services.analytics_service import (
+    demand_forecast as get_optimized_demand_forecast,
+)
 from app.services.dashboard_service import (
     dashboard_overview,
     get_last_seven_days_sales_trend,
@@ -505,85 +508,38 @@ def demand_forecast(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_staff),
 ):
-    org_id = current_user.organization_id
-
-    products = (
-        db.query(Product)
-        .filter(Product.organization_id == org_id)
-        .all()
+    forecast = get_optimized_demand_forecast(
+        db=db,
+        organization_id=current_user.organization_id,
     )
 
-    forecast = []
-    thirty_days_ago = datetime.now(UTC) - timedelta(days=30)
-
-    for product in products:
-
-        consumption = (
-            db.query(
-                func.coalesce(
-                    func.sum(
-                        SaleItem.quantity *
-                        RecipeIngredient.quantity_required
-                    ),
-                    0,
-                )
-            )
-        
-            .join(
-                Sale,
-                Sale.id == SaleItem.sale_id,
-            )
-            .join(
-                RecipeIngredient,
-                RecipeIngredient.recipe_id == SaleItem.recipe_id,
-            )
-            .filter(
-                RecipeIngredient.product_id == product.id,
-                Sale.sale_date >= thirty_days_ago,
-            )
-            .scalar()
-        )
-
-        avg_daily_usage = (
-            consumption / 30
-            if consumption
-            else 0
-        )
-        forecast_7 = round(avg_daily_usage * 7, 2)
-        forecast_15 = round(avg_daily_usage * 15, 2)
-        forecast_30 = round(avg_daily_usage * 30, 2)
-
-        if avg_daily_usage > 0:
-            days_remaining = round(
-                product.current_stock / avg_daily_usage,
-                1,
-            )
-        else:
-            days_remaining = None
-        forecast.append(
-            {
-                "product_id": product.id,
-                "product_name": product.name,
-                "current_stock": float(product.current_stock),
-                "avg_daily_usage": round(avg_daily_usage, 2),
-                "forecast_7_days": forecast_7,
-                "forecast_15_days": forecast_15,
-                "forecast_30_days": forecast_30,
-                "days_remaining": days_remaining,
-            }
-        )
-    forecast.sort(
-        key=lambda x: (
-            x["days_remaining"]
-            if x["days_remaining"] is not None
+    # Preserve the existing dashboard response contract while reusing the
+    # organization-scoped, grouped forecast calculation.
+    products = [
+        {
+            "product_id": item["product_id"],
+            "product_name": item["product_name"],
+            "current_stock": item["current_stock"],
+            "avg_daily_usage": item["avg_daily_usage"],
+            "forecast_7_days": item["forecast_7_days"],
+            "forecast_15_days": item["forecast_15_days"],
+            "forecast_30_days": item["forecast_30_days"],
+            "days_remaining": item["days_remaining"],
+        }
+        for item in forecast
+    ]
+    products.sort(
+        key=lambda item: (
+            item["days_remaining"]
+            if item["days_remaining"] is not None
             else 999999
         )
     )
 
     return {
         "forecast_days": 30,
-        "count": len(forecast),
-        "products": forecast,
+        "count": len(products),
+        "products": products,
     }
 
 @router.get("/profit-summary", response_model=dict)
