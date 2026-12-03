@@ -1,0 +1,43 @@
+import asyncio
+from types import SimpleNamespace
+
+from app.core.performance_diagnostics import profile_request
+
+
+def _request(path: str):
+    return SimpleNamespace(url=SimpleNamespace(path=path))
+
+
+def test_dashboard_ai_insights_route_emits_performance_diagnostics(caplog):
+    async def call_next(_request):
+        return SimpleNamespace(status_code=200)
+
+    with caplog.at_level("INFO", logger="app.core.performance_diagnostics"):
+        response = asyncio.run(
+            profile_request(
+                _request("/api/v1/dashboard/ai-insights"),
+                call_next,
+            )
+        )
+
+    assert response.status_code == 200
+    assert (
+        "PERF_DIAG path=/api/v1/dashboard/ai-insights status=200"
+        in caplog.text
+    )
+
+
+def test_unselected_route_does_not_emit_performance_diagnostics(caplog):
+    async def call_next(_request):
+        return SimpleNamespace(status_code=200)
+
+    with caplog.at_level("INFO", logger="app.core.performance_diagnostics"):
+        response = asyncio.run(
+            profile_request(
+                _request("/api/v1/inventory/products"),
+                call_next,
+            )
+        )
+
+    assert response.status_code == 200
+    assert "PERF_DIAG" not in caplog.text
