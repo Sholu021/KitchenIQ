@@ -53,7 +53,7 @@ def test_expiring_batches_eager_loads_products_in_one_select(db):
 
     assert len(result) == 3
     assert {item["product_name"] for item in result} == {"Milk"}
-    assert len(statements) == 1
+    assert len(statements) == 2  # organization lookup + eager-loaded batch/product query
 
 
 def test_dashboard_overview_uses_one_po_and_one_sales_aggregate(db, monkeypatch):
@@ -148,4 +148,4 @@ def test_dashboard_overview_uses_one_po_and_one_sales_aggregate(db, monkeypatch)
     # Preserve the existing all-time gross-profit behavior, including future-dated rows.
     assert result["sales"]["gross_profit"] == 400
     # One conditional PO aggregate and one conditional sales aggregate.
-    assert len(statements) == 2
+    assert len(statements) == 3  # organization lookup + PO aggregate + sales aggregate
