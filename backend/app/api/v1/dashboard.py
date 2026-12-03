@@ -871,6 +871,83 @@ def expiring_items(
         organization_id=current_user.organization_id,
     )
     
+@router.get("/recent-activity", response_model=list)
+def recent_activity(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_staff),
+):
+    org_id = current_user.organization_id
+
+    sales = (
+        db.query(Sale)
+        .filter(Sale.organization_id == org_id)
+        .order_by(Sale.sale_date.desc())
+        .limit(5)
+        .all()
+    )
+    purchase_orders = (
+        db.query(PurchaseOrder)
+        .filter(PurchaseOrder.organization_id == org_id)
+        .order_by(PurchaseOrder.created_at.desc())
+        .limit(5)
+        .all()
+    )
+    transactions = (
+        db.query(
+            InventoryTransaction.transaction_type,
+            InventoryTransaction.created_at,
+            InventoryTransaction.quantity,
+            Product.name,
+        )
+        .join(Product, Product.id == InventoryTransaction.product_id)
+        .filter(
+            InventoryTransaction.organization_id == org_id,
+            Product.organization_id == org_id,
+        )
+        .order_by(InventoryTransaction.created_at.desc())
+        .limit(5)
+        .all()
+    )
+
+    activities = []
+    for sale in sales:
+        activities.append({
+            "type": "sale",
+            "time": sale.sale_date.isoformat(),
+            "title": "Sale Recorded",
+            "subtitle": f"Invoice #{sale.id}",
+            "amount": float(sale.total_amount),
+        })
+
+    for purchase_order in purchase_orders:
+        activities.append({
+            "type": "purchase",
+            "time": purchase_order.created_at.isoformat(),
+            "title": "Purchase Order",
+            "subtitle": purchase_order.po_number,
+            "amount": float(purchase_order.total_amount),
+        })
+
+    for transaction_type, created_at, quantity, product_name in transactions:
+        transaction_title = (
+            "Stock Received"
+            if transaction_type == "STOCK_IN"
+            else "Stock Used"
+            if transaction_type == "STOCK_OUT"
+            else transaction_type.replace("_", " ").title()
+        )
+        activities.append({
+            "type": "inventory",
+            "time": created_at.isoformat(),
+            "title": transaction_title,
+            "subtitle": product_name,
+            "quantity": float(quantity or 0),
+        })
+
+    activities.sort(key=lambda item: item["time"], reverse=True)
+    return activities[:10]
+
+
 @router.get("/top-selling-recipes")
 def top_selling_recipes(
     db: Session = Depends(get_db),
