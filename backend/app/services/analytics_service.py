@@ -1,7 +1,7 @@
 from sqlalchemy.orm import Session
 from datetime import date, timedelta, datetime, UTC
 from sqlalchemy import func
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import contains_eager, joinedload
 
 from app.models.models import (
     Product,
@@ -323,6 +323,7 @@ def get_expiring_batches(
             Batch.expiry_date <= limit,
             Product.is_finished_product == False,
         )
+        .options(contains_eager(Batch.product))
         .order_by(Batch.expiry_date.asc())
         .all()
     )
