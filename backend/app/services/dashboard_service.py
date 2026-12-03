@@ -29,42 +29,65 @@ def get_last_seven_days_sales_trend(
     organization_id: int,
     today=None,
 ):
-    """Return seven calendar days of sales totals using one grouped query."""
-    from datetime import date, datetime, time, timedelta
+    """Return seven IST calendar days of sales totals using one SQL query."""
+    from datetime import date, datetime, time, timedelta, UTC
+    from zoneinfo import ZoneInfo
+    from sqlalchemy import case
 
-    today = today or date.today()
+    business_timezone = ZoneInfo("Asia/Kolkata")
+    today = today or datetime.now(business_timezone).date()
     first_day = today - timedelta(days=6)
-    start_at = datetime.combine(first_day, time.min)
-    end_at = datetime.combine(today + timedelta(days=1), time.min)
 
-    rows = (
-        db.query(
-            func.date(Sale.sale_date).label("sale_day"),
-            func.coalesce(func.sum(Sale.total_amount), 0.0).label("amount"),
+    # Sale.sale_date is stored as a UTC timestamp. Build each IST calendar
+    # day's half-open interval, then compare using UTC-aware boundaries.
+    day_ranges = []
+    for offset in range(7):
+        local_day = first_day + timedelta(days=offset)
+        local_start = datetime.combine(
+            local_day, time.min, tzinfo=business_timezone
         )
+        local_end = local_start + timedelta(days=1)
+        day_ranges.append((
+            local_day,
+            local_start.astimezone(UTC),
+            local_end.astimezone(UTC),
+        ))
+
+    first_start = day_ranges[0][1]
+    final_end = day_ranges[-1][2]
+    daily_totals = [
+        func.coalesce(
+            func.sum(
+                case(
+                    (
+                        (Sale.sale_date >= start_at)
+                        & (Sale.sale_date < end_at),
+                        Sale.total_amount,
+                    ),
+                    else_=0.0,
+                )
+            ),
+            0.0,
+        ).label(f"day_{offset}")
+        for offset, (_, start_at, end_at) in enumerate(day_ranges)
+    ]
+
+    row = (
+        db.query(*daily_totals)
         .filter(
             Sale.organization_id == organization_id,
-            Sale.sale_date >= start_at,
-            Sale.sale_date < end_at,
+            Sale.sale_date >= first_start,
+            Sale.sale_date < final_end,
         )
-        .group_by(func.date(Sale.sale_date))
-        .all()
+        .one()
     )
-
-    totals_by_day = {
-        str(row.sale_day): float(row.amount or 0)
-        for row in rows
-    }
 
     return [
         {
-            "date": (first_day + timedelta(days=offset)).strftime("%b %d"),
-            "amount": totals_by_day.get(
-                (first_day + timedelta(days=offset)).isoformat(),
-                0.0,
-            ),
+            "date": local_day.strftime("%b %d"),
+            "amount": float(row[offset] or 0.0),
         }
-        for offset in range(7)
+        for offset, (local_day, _, _) in enumerate(day_ranges)
     ]
 
 
