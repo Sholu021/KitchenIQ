@@ -21,6 +21,7 @@ from app.services.executive_dashboard_service import (
 )
 from app.services.dashboard_service import (
     dashboard_overview,
+    get_last_seven_days_sales_trend,
     get_top_selling_products,
     get_top_selling_recipes,
     get_low_stock_items,
@@ -95,23 +96,8 @@ def get_dashboard_summary(
     top_recipes = [{"recipe_name": item[0], "quantity_sold": int(item[1])} for item in top_selling]
 
     # 7. Sales/Revenue Trend (Last 7 days)
-    # Daily total sales
-    sales_trend_data = []
-    for i in range(6, -1, -1):
-        day_date = date.today() - timedelta(days=i)
-        day_start = datetime.combine(day_date, datetime.min.time())
-        day_end = datetime.combine(day_date, datetime.max.time())
-        
-        day_total = db.query(func.coalesce(func.sum(Sale.total_amount), 0.0)).filter(
-            Sale.organization_id == org_id,
-            Sale.sale_date >= day_start,
-            Sale.sale_date <= day_end
-        ).scalar()
-        
-        sales_trend_data.append({
-            "date": day_date.strftime("%b %d"),
-            "amount": float(day_total)
-        })
+    # Fetch all daily totals in one grouped query instead of seven round trips.
+    sales_trend_data = get_last_seven_days_sales_trend(db, org_id)
 
     # 8. Inventory Consumption (Last 30 days stock out transactions)
     thirty_days_ago = datetime.now(UTC) - timedelta(days=30)
