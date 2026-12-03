@@ -48,6 +48,12 @@ export default function DashboardPage() {
   const userName = useAuthStore((state) => state.userName);
   const [poStatus, setPoStatus] = useState<string | null>(null);
   const [chartFilter, setChartFilter] = useState<'today' | '7days' | '30days' | '12months'>('7days');
+  const chartPeriodDays = {
+    today: 1,
+    "7days": 7,
+    "30days": 30,
+    "12months": 365,
+  }[chartFilter];
 
   const handleGeneratePO = async () => {
     try {
@@ -106,8 +112,8 @@ export default function DashboardPage() {
   });
 
   const { data: salesTrendData } = useQuery({
-    queryKey: ["sales-trend"],
-    queryFn: getSalesTrend,
+    queryKey: ["sales-trend", chartPeriodDays],
+    queryFn: () => getSalesTrend(chartPeriodDays),
   });
   
   const { data: aiInsightsData } = useQuery<{
