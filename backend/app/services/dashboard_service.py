@@ -22,6 +22,52 @@ from app.services.notification_service import (
     unread_count,
 )
 
+
+
+def get_last_seven_days_sales_trend(
+    db: Session,
+    organization_id: int,
+    today=None,
+):
+    """Return seven calendar days of sales totals using one grouped query."""
+    from datetime import date, datetime, time, timedelta
+
+    today = today or date.today()
+    first_day = today - timedelta(days=6)
+    start_at = datetime.combine(first_day, time.min)
+    end_at = datetime.combine(today + timedelta(days=1), time.min)
+
+    rows = (
+        db.query(
+            func.date(Sale.sale_date).label("sale_day"),
+            func.coalesce(func.sum(Sale.total_amount), 0.0).label("amount"),
+        )
+        .filter(
+            Sale.organization_id == organization_id,
+            Sale.sale_date >= start_at,
+            Sale.sale_date < end_at,
+        )
+        .group_by(func.date(Sale.sale_date))
+        .all()
+    )
+
+    totals_by_day = {
+        str(row.sale_day): float(row.amount or 0)
+        for row in rows
+    }
+
+    return [
+        {
+            "date": (first_day + timedelta(days=offset)).strftime("%b %d"),
+            "amount": totals_by_day.get(
+                (first_day + timedelta(days=offset)).isoformat(),
+                0.0,
+            ),
+        }
+        for offset in range(7)
+    ]
+
+
 def dashboard_overview(
     db: Session,
     organization_id: int,
