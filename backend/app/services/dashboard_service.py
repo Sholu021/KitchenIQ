@@ -138,14 +138,15 @@ def dashboard_overview(
         organization_id=organization_id,
     )
 
-    health = calculate_inventory_health_score(
+    low_stock = get_low_stock_products(
         db=db,
         organization_id=organization_id,
     )
 
-    low_stock = get_low_stock_products(
+    health = calculate_inventory_health_score(
         db=db,
         organization_id=organization_id,
+        low_stock_products=low_stock,
     )
 
     notifications = unread_count(
