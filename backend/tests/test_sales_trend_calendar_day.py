@@ -108,3 +108,118 @@ def test_sales_trend_rolling_period_remains_available(db, monkeypatch):
     assert len(result) == 1
     assert result[0]["revenue"] == 80.0
     assert result[0]["profit"] == 20.0
+
+def test_sales_trend_seven_days_uses_ist_calendar_buckets_and_one_query(
+    db,
+    monkeypatch,
+):
+    organization = Organization(name="Seven Day IST Chart Test")
+    other_organization = Organization(name="Other Seven Day IST Chart Test")
+    db.add_all([organization, other_organization])
+    db.flush()
+    organization_id = organization.id
+
+    # Dec 3, 2026 IST: the seven calendar dates are Nov 27-Dec 3.
+    db.add_all([
+        Sale(
+            organization_id=organization_id,
+            sale_date=datetime(2026, 11, 26, 18, 29, 59),
+            total_amount=999,
+            gross_profit=999,
+        ),
+        Sale(
+            organization_id=organization_id,
+            sale_date=datetime(2026, 11, 26, 18, 30, 0),
+            total_amount=20,
+            gross_profit=5,
+        ),
+        Sale(
+            organization_id=organization_id,
+            sale_date=datetime(2026, 12, 2, 18, 29, 59),
+            total_amount=30,
+            gross_profit=7,
+        ),
+        Sale(
+            organization_id=organization_id,
+            sale_date=datetime(2026, 12, 2, 18, 30, 0),
+            total_amount=40,
+            gross_profit=10,
+        ),
+        Sale(
+            organization_id=organization_id,
+            sale_date=datetime(2026, 12, 3, 18, 29, 59),
+            total_amount=50,
+            gross_profit=13,
+        ),
+        Sale(
+            organization_id=organization_id,
+            sale_date=datetime(2026, 12, 3, 18, 30, 0),
+            total_amount=888,
+            gross_profit=888,
+        ),
+        Sale(
+            organization_id=other_organization.id,
+            sale_date=datetime(2026, 12, 3, 8, 0, 0),
+            total_amount=777,
+            gross_profit=777,
+        ),
+    ])
+    db.commit()
+
+    monkeypatch.setattr(report_service, "datetime", FrozenDateTime)
+    statements = []
+
+    def count_selects(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().upper().startswith("SELECT"):
+            statements.append(statement)
+
+    event.listen(db.get_bind(), "before_cursor_execute", count_selects)
+    try:
+        result = report_service.sales_trend(
+            db,
+            organization_id,
+            days=7,
+            calendar_day=True,
+        )
+    finally:
+        event.remove(db.get_bind(), "before_cursor_execute", count_selects)
+
+    assert result == [
+        {
+            "date": "2026-11-27",
+            "revenue": 20.0,
+            "profit": 5.0,
+            "orders": 1,
+            "average_order_value": 20.0,
+        },
+        *[
+            {
+                "date": day,
+                "revenue": 0.0,
+                "profit": 0.0,
+                "orders": 0,
+                "average_order_value": 0,
+            }
+            for day in (
+                "2026-11-28",
+                "2026-11-29",
+                "2026-11-30",
+                "2026-12-01",
+            )
+        ],
+        {
+            "date": "2026-12-02",
+            "revenue": 30.0,
+            "profit": 7.0,
+            "orders": 1,
+            "average_order_value": 30.0,
+        },
+        {
+            "date": "2026-12-03",
+            "revenue": 90.0,
+            "profit": 23.0,
+            "orders": 2,
+            "average_order_value": 45.0,
+        },
+    ]
+    assert len(statements) == 1
