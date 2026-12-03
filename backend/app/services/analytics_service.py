@@ -46,8 +46,18 @@ def calculate_inventory_value(
     # Value batch-tracked stock at receipt cost, but never count more batch
     # quantity than the product ledger reports. Consume batches in FEFO order
     # so an inconsistent batch ledger cannot inflate inventory valuation.
+    # Fetch only the six columns used by valuation. This avoids hydrating
+    # complete Batch ORM entities while retaining the same tenant filter and
+    # FEFO ordering. Row fetching remains separately measurable.
     batch_query = (
-        db.query(Batch)
+        db.query(
+            Batch.id,
+            Batch.product_id,
+            Batch.remaining_quantity,
+            Batch.purchase_price,
+            Batch.expiry_date,
+            Batch.received_at,
+        )
         .filter(
             Batch.organization_id == organization_id,
             Batch.remaining_quantity > 0,
@@ -61,9 +71,6 @@ def calculate_inventory_value(
         )
     )
 
-    # Separate cursor execution from row fetching and ORM object hydration.
-    # Session.execute() returns before consuming the result rows; scalars().all()
-    # performs the fetch/materialization work measured below.
     batch_execute_started = perf_counter()
     batch_result = db.execute(batch_query.statement)
     batch_execute_ms = (perf_counter() - batch_execute_started) * 1000
@@ -73,8 +80,8 @@ def calculate_inventory_value(
     )
 
     batches = _measure_inventory_valuation_phase(
-        "batch_result_fetch_hydrate",
-        lambda: batch_result.scalars().all(),
+        "batch_result_fetch",
+        batch_result.all,
     )
 
     def group_batches():
