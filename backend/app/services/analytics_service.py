@@ -34,13 +34,22 @@ def calculate_inventory_value(
     db: Session,
     organization_id: int,
 ):
+    product_query = (
+        db.query(Product)
+        .filter(Product.organization_id == organization_id)
+    )
+
+    product_query_started = perf_counter()
+    product_result = db.execute(product_query.statement)
+    product_execute_ms = (perf_counter() - product_query_started) * 1000
+    logger.info(
+        "INVENTORY_VALUATION_PHASE phase=product_query_execute elapsed_ms=%.2f",
+        product_execute_ms,
+    )
+
     products = _measure_inventory_valuation_phase(
-        "product_query_fetch",
-        lambda: (
-            db.query(Product)
-            .filter(Product.organization_id == organization_id)
-            .all()
-        ),
+        "product_result_fetch",
+        lambda: product_result.scalars().all(),
     )
 
     # Value batch-tracked stock at receipt cost, but never count more batch
