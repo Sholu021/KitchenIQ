@@ -19,6 +19,9 @@ _TARGET_PATHS = {
     "/api/v1/dashboard/overview",
     "/api/v1/dashboard/executive-summary",
     "/api/v1/dashboard/profit-summary",
+    # The production dashboard UI calls this route. Keep the older AI insights
+    # path too in case another client still uses it.
+    "/api/v1/dashboard/ai-insights",
     "/api/v1/ai/insights",
 }
 
