@@ -11,6 +11,7 @@ def test_last_seven_days_sales_trend_uses_one_grouped_query_and_zero_fills(db):
     other_organization = Organization(name="Other Sales Trend Query Test")
     db.add_all([organization, other_organization])
     db.flush()
+    organization_id = organization.id
 
     today = date(2026, 12, 3)
     first_day = today - timedelta(days=6)
@@ -46,7 +47,7 @@ def test_last_seven_days_sales_trend_uses_one_grouped_query_and_zero_fills(db):
 
     event.listen(db.get_bind(), "before_cursor_execute", count_selects)
     try:
-        result = get_last_seven_days_sales_trend(db, organization.id, today=today)
+        result = get_last_seven_days_sales_trend(db, organization_id, today=today)
     finally:
         event.remove(db.get_bind(), "before_cursor_execute", count_selects)
 
