@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import func, and_, select, text
 
-from app.core.deps import get_db, get_current_user, require_staff
+from app.core.deps import get_db, get_current_user, require_staff, require_owner
 from app.models.models import (
     User,
     Sale,
