@@ -849,7 +849,7 @@ def get_sales_trend(
         db=db,
         organization_id=current_user.organization_id,
         days=days,
-        calendar_day=(days == 1),
+        calendar_day=True,
     )
 
 @router.get("/low-stock")
