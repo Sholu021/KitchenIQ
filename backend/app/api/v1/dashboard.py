@@ -638,42 +638,28 @@ def executive_summary(
 ):
     org_id = current_user.organization_id
 
-    # Revenue
-    revenue = (
-        db.query(func.coalesce(func.sum(Sale.total_amount), 0.0))
+    # Fetch all-time sales KPIs in one organization-scoped aggregate.
+    sales_totals = (
+        db.query(
+            func.coalesce(func.sum(Sale.total_amount), 0.0),
+            func.count(Sale.id),
+            func.coalesce(func.sum(Sale.gross_profit), 0.0),
+            func.coalesce(func.sum(Sale.cost_of_goods_sold), 0.0),
+        )
         .filter(Sale.organization_id == org_id)
-        .scalar()
+        .one()
     )
-
-    # Total Orders
-    total_orders = (
-        db.query(func.count(Sale.id))
-        .filter(Sale.organization_id == org_id)
-        .scalar()
-    )
+    revenue, total_orders, profit, food_cost = sales_totals
 
     average_order_value = (
         round(revenue / total_orders, 2)
         if total_orders > 0
         else 0
     )
-
-    # Profit
-    profit = (
-        db.query(func.coalesce(func.sum(Sale.gross_profit), 0.0))
-        .filter(Sale.organization_id == org_id)
-        .scalar()
-    )
     gross_margin_percentage = (
         round((profit / revenue) * 100, 2)
         if revenue > 0
         else 0
-    )
-    # Total Cost of Goods Sold
-    food_cost = (
-        db.query(func.coalesce(func.sum(Sale.cost_of_goods_sold), 0.0))
-        .filter(Sale.organization_id == org_id)
-        .scalar()
     )
     food_cost_percentage = (
         round((food_cost / revenue) * 100, 2)
