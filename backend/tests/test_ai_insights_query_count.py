@@ -108,5 +108,6 @@ def test_ai_state_serializer_eager_loads_batches_and_sale_items(db):
         item["items"][0]["recipe_name"] == "Tomato Pasta"
         for item in state["recent_sales_30_days"]
     )
-    # Products, batches (joined product), sales, and select-in-loaded sale items.
-    assert len(statements) == 4
+    # Organization context, products, batches (joined product), sales, and
+    # select-in-loaded sale items. Relationship loading adds no per-row queries.
+    assert len(statements) == 5
