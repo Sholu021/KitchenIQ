@@ -265,26 +265,42 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* 2. Six KPI Cards */}
+      {/* KPI Cards */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
 
-        {/* Card 1: Today's Sales */}
+        {/* Revenue Today */}
         <div className="bg-white border border-slate-200/85 rounded-2xl p-4 shadow-sm flex flex-col justify-between hover:shadow-md transition-all duration-200">
           <div>
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Today's Sales</span>
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Revenue Today</span>
             <span className="text-2xl font-extrabold text-slate-900 block mt-2 font-mono">
-              ₹{Number(overview?.sales?.today ?? 0).toLocaleString('en-IN', {
+              ₹{Number(profitSummary?.today?.revenue ?? 0).toLocaleString('en-IN', {
                 minimumFractionDigits: 2,
                 maximumFractionDigits: 2,
               })}
             </span>
           </div>
           <span className="text-[10px] font-bold text-slate-500 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 mt-4 self-start">
-            Daily sales
+            Today's recorded revenue
           </span>
         </div>
 
-        {/* Card 2: Inventory Value */}
+        {/* Revenue This Month */}
+        <div className="bg-white border border-slate-200/85 rounded-2xl p-4 shadow-sm flex flex-col justify-between hover:shadow-md transition-all duration-200">
+          <div>
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Revenue This Month</span>
+            <span className="text-2xl font-extrabold text-slate-900 block mt-2 font-mono">
+              ₹{Number(profitSummary?.month?.revenue ?? 0).toLocaleString('en-IN', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}
+            </span>
+          </div>
+          <span className="text-[10px] font-bold text-slate-500 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 mt-4 self-start">
+            Month-to-date revenue
+          </span>
+        </div>
+
+        {/* Card: Inventory Value */}
         <div className="bg-white border border-slate-200/85 rounded-2xl p-4 shadow-sm flex flex-col justify-between hover:shadow-md transition-all duration-200">
           <div>
             <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Inventory Value</span>
