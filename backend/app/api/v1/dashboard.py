@@ -25,6 +25,9 @@ from app.services.analytics_service import (
 from app.services.dashboard_service import (
     dashboard_overview,
     get_last_seven_days_sales_trend,
+    get_ist_today,
+    get_ist_date_bounds,
+    get_ist_month_bounds,
     get_top_selling_products,
     get_top_selling_recipes,
     get_low_stock_items,
@@ -52,19 +55,24 @@ def get_dashboard_summary(
     current_user: User = Depends(require_staff)
 ):
     org_id = current_user.organization_id
-    today_start = datetime.combine(date.today(), datetime.min.time())
-    month_start = datetime.combine(date.today().replace(day=1), datetime.min.time())
+    today = get_ist_today()
+    today_start, tomorrow_start = get_ist_date_bounds(today)
+    month_start = get_ist_month_bounds(today)[0]
+    now_utc = datetime.now(UTC)
 
     # 1. Revenue Today
     revenue_today = db.query(func.coalesce(func.sum(Sale.total_amount), 0.0)).filter(
         Sale.organization_id == org_id,
-        Sale.sale_date >= today_start
+        Sale.sale_date >= today_start,
+        Sale.sale_date < tomorrow_start,
+        Sale.sale_date < now_utc,
     ).scalar()
 
     # 2. Revenue This Month
     revenue_month = db.query(func.coalesce(func.sum(Sale.total_amount), 0.0)).filter(
         Sale.organization_id == org_id,
-        Sale.sale_date >= month_start
+        Sale.sale_date >= month_start,
+        Sale.sale_date < now_utc,
     ).scalar()
 
     # Use the same batch-aware valuation and low-stock rules as analytics.
@@ -73,7 +81,7 @@ def get_dashboard_summary(
 
     # 5. Expiring Products (Expiring in <= 30 days, or already expired)
         # 5. Expiring Products (Expiring in <= 30 days, or already expired)
-    today = date.today()
+    today = get_ist_today()
     in_30_days = today + timedelta(days=30)
 
     expiring_count = (
@@ -313,7 +321,7 @@ def get_inventory_summary(
 ):
     org_id = current_user.organization_id
 
-    today = date.today()
+    today = get_ist_today()
     in_7_days = today + timedelta(days=7)
     in_30_days = today + timedelta(days=30)
 
@@ -549,12 +557,10 @@ def get_profit_summary(
 ):
     org_id = current_user.organization_id
 
-    today = date.today()
-    today_start = datetime.combine(today, datetime.min.time())
-    month_start = datetime.combine(
-        today.replace(day=1),
-        datetime.min.time(),
-    )
+    today = get_ist_today()
+    today_start, tomorrow_start = get_ist_date_bounds(today)
+    month_start = get_ist_month_bounds(today)[0]
+    now_utc = datetime.now(UTC)
 
     # Today's Revenue
     revenue_today = (
@@ -564,6 +570,8 @@ def get_profit_summary(
         .filter(
             Sale.organization_id == org_id,
             Sale.sale_date >= today_start,
+            Sale.sale_date < tomorrow_start,
+            Sale.sale_date < now_utc,
         )
         .scalar()
     )
@@ -576,6 +584,8 @@ def get_profit_summary(
         .filter(
             Sale.organization_id == org_id,
             Sale.sale_date >= today_start,
+            Sale.sale_date < tomorrow_start,
+            Sale.sale_date < now_utc,
         )
         .scalar()
     )
@@ -588,6 +598,8 @@ def get_profit_summary(
         .filter(
             Sale.organization_id == org_id,
             Sale.sale_date >= today_start,
+            Sale.sale_date < tomorrow_start,
+            Sale.sale_date < now_utc,
         )
         .scalar()
     )
@@ -600,6 +612,7 @@ def get_profit_summary(
         .filter(
             Sale.organization_id == org_id,
             Sale.sale_date >= month_start,
+            Sale.sale_date < now_utc,
         )
         .scalar()
     )
@@ -612,6 +625,7 @@ def get_profit_summary(
         .filter(
             Sale.organization_id == org_id,
             Sale.sale_date >= month_start,
+            Sale.sale_date < now_utc,
         )
         .scalar()
     )
@@ -624,6 +638,7 @@ def get_profit_summary(
         .filter(
             Sale.organization_id == org_id,
             Sale.sale_date >= month_start,
+            Sale.sale_date < now_utc,
         )
         .scalar()
     )
@@ -719,7 +734,8 @@ def executive_summary(
     inventory_value = calculate_inventory_value(db, org_id)["inventory_value"]
     
     # Today's Waste Cost
-    today = datetime.utcnow().date()
+    today = get_ist_today()
+    waste_start, waste_end = get_ist_date_bounds(today)
 
     waste_today = (
         db.query(
@@ -727,7 +743,8 @@ def executive_summary(
         )
         .filter(
             WastageLog.organization_id == org_id,
-            func.date(WastageLog.created_at) == today,
+            WastageLog.created_at >= waste_start,
+            WastageLog.created_at < waste_end,
         )
         .scalar()
     )
