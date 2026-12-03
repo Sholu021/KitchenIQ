@@ -1,5 +1,7 @@
 import os
 import json
+import logging
+from time import perf_counter
 from datetime import date, datetime, timedelta, UTC
 from typing import List, Dict, Any, Optional
 from sqlalchemy.orm import Session, joinedload, selectinload
@@ -7,6 +9,8 @@ from sqlalchemy import func
 from app.services.forecast_service import calculate_product_forecast
 from app.models.models import Product, Batch, Sale, SaleItem, Recipe, Supplier
 from app.schemas.schemas import AIInsightsResponse
+
+logger = logging.getLogger(__name__)
 
 # Try importing OpenAI safely
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "mock")
@@ -89,7 +93,9 @@ def serialize_kitchen_state(db: Session, organization_id: int) -> Dict[str, Any]
 
 def generate_mock_insights(db: Session, organization_id: int) -> Dict[str, Any]:
     """Generates highly realistic, data-driven insights locally when OpenAI is disabled."""
+    serialization_started = perf_counter()
     state = serialize_kitchen_state(db, organization_id)
+    logger.info("PERF_DIAG ai_insights mode=mock serialization_ms=%.2f", (perf_counter() - serialization_started) * 1000)
     products = state["products"]
     batches = state["active_batches"]
     
@@ -265,7 +271,9 @@ def get_ai_insights(db: Session, organization_id: int) -> Dict[str, Any]:
 
     try:
         # Load state and call OpenAI
+        serialization_started = perf_counter()
         state = serialize_kitchen_state(db, organization_id)
+        logger.info("PERF_DIAG ai_insights mode=openai serialization_ms=%.2f", (perf_counter() - serialization_started) * 1000)
         
         prompt = (
             "You are KitchenIQ, a restaurant inventory intelligence assistant.\n"
@@ -304,12 +312,14 @@ def get_ai_insights(db: Session, organization_id: int) -> Dict[str, Any]:
             "Return ONLY the valid JSON, no markdown code block formatting."
         )
 
+        provider_started = perf_counter()
         response = client.chat.completions.create(
             model="gpt-3.5-turbo",  # fallback to standard model for cost & speed
             messages=[{"role": "user", "content": prompt}],
             temperature=0.2,
             response_format={"type": "json_object"}
         )
+        logger.info("PERF_DIAG ai_insights provider_ms=%.2f", (perf_counter() - provider_started) * 1000)
         
         data = json.loads(response.choices[0].message.content)
         data["timestamp"] = datetime.now(UTC)

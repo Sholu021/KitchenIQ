@@ -11,6 +11,7 @@ from app.routes.analytics import router as analytics_router
 from app.core.logging import setup_logging
 from app.core.exceptions import register_exception_handlers
 from app.core.rate_limit import limiter
+from app.core.performance_diagnostics import profile_request
 from app.api.v1.router import router as api_router
 
 from app.services.scheduler_service import scheduler as report_scheduler
@@ -67,6 +68,12 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
+
+
+@app.middleware("http")
+async def profile_selected_endpoints(request: Request, call_next):
+    """Emit temporary SQL and total-time diagnostics for selected staging routes."""
+    return await profile_request(request, call_next)
 
 
 @app.middleware("http")
