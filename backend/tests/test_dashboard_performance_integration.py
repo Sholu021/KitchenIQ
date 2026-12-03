@@ -139,7 +139,8 @@ def test_inventory_valuation_subphases_preserve_fefo_result(db, seed_test_data, 
 
     for phase in (
         "product_query_fetch",
-        "batch_query_fetch",
+        "batch_query_execute",
+        "batch_result_fetch_hydrate",
         "batch_grouping",
         "fefo_valuation",
     ):
