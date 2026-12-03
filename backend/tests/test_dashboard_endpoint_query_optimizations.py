@@ -86,8 +86,9 @@ def test_executive_summary_uses_one_sales_aggregate_and_keeps_tenant_scope(db, m
     assert result["total_orders"] == 1
     assert result["average_order_value"] == 500.0
     assert result["food_cost_percentage"] == 30.0
-    # Sales aggregate, today's wastage, product count, and active batch count.
-    assert len(statements) == 4
+    # Organization lookup, sales aggregate, today's wastage, product count,
+    # active batch count, and pending purchase-order count.
+    assert len(statements) == 6
 
 
 def test_inventory_health_score_reuses_supplied_low_stock_result(db, monkeypatch):
