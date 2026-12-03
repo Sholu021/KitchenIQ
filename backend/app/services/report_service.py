@@ -30,7 +30,6 @@ def sales_trend(
         end_date = None
 
     query = db.query(
-        func.date(Sale.sale_date).label("date"),
         func.sum(Sale.total_amount).label("revenue"),
         func.sum(Sale.gross_profit).label("profit"),
         func.count(Sale.id).label("orders"),
@@ -40,9 +39,21 @@ def sales_trend(
     )
     if end_date is not None:
         query = query.filter(Sale.sale_date < end_date)
+        row = query.one()
+        revenue = float(row.revenue or 0)
+        profit = float(row.profit or 0)
+        orders = row.orders
+        return [{
+            "date": local_today.isoformat(),
+            "revenue": round(revenue, 2),
+            "profit": round(profit, 2),
+            "orders": orders,
+            "average_order_value": round(revenue / orders, 2) if orders else 0,
+        }]
 
     rows = (
         query
+        .add_columns(func.date(Sale.sale_date).label("date"))
         .group_by(
             func.date(Sale.sale_date),
         )
