@@ -1,6 +1,7 @@
 from sqlalchemy.orm import Session
 from sqlalchemy import func
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta, UTC
+from zoneinfo import ZoneInfo
 from app.models.models import (
     Sale,
     SaleItem,
@@ -21,6 +22,43 @@ from app.services.analytics_service import (
 from app.services.notification_service import (
     unread_count,
 )
+
+
+BUSINESS_TIMEZONE = ZoneInfo("Asia/Kolkata")
+
+
+def get_ist_today():
+    """Return the current business date in India Standard Time."""
+    return datetime.now(BUSINESS_TIMEZONE).date()
+
+
+def get_ist_date_bounds(day=None):
+    """Return [IST midnight, next IST midnight) as UTC-aware datetimes."""
+    day = day or get_ist_today()
+    start_local = datetime.combine(day, time.min, tzinfo=BUSINESS_TIMEZONE)
+    end_local = datetime.combine(
+        day + timedelta(days=1),
+        time.min,
+        tzinfo=BUSINESS_TIMEZONE,
+    )
+    return start_local.astimezone(UTC), end_local.astimezone(UTC)
+
+
+def get_ist_month_bounds(day=None):
+    """Return [first day of IST month, first day of next month) in UTC."""
+    day = day or get_ist_today()
+    month_start = day.replace(day=1)
+    if month_start.month == 12:
+        next_month_start = month_start.replace(
+            year=month_start.year + 1,
+            month=1,
+        )
+    else:
+        next_month_start = month_start.replace(month=month_start.month + 1)
+    return (
+        get_ist_date_bounds(month_start)[0],
+        get_ist_date_bounds(next_month_start)[0],
+    )
 
 
 
@@ -142,16 +180,19 @@ def dashboard_overview(
         .scalar()
     )
 
-    now = datetime.utcnow()
-    today = now.date()
-    week_start = today - timedelta(days=6)
-    month_start = today.replace(day=1)
+    today = get_ist_today()
+    today_start, tomorrow_start = get_ist_date_bounds(today)
+    week_start = get_ist_date_bounds(today - timedelta(days=6))[0]
+    month_start = get_ist_month_bounds(today)[0]
+    now_utc = datetime.now(UTC)
 
     sales_today = (
         db.query(func.coalesce(func.sum(Sale.total_amount), 0))
         .filter(
             Sale.organization_id == organization_id,
-            Sale.sale_date >= today,
+            Sale.sale_date >= today_start,
+            Sale.sale_date < tomorrow_start,
+            Sale.sale_date < now_utc,
         )
         .scalar()
         or 0
@@ -162,6 +203,8 @@ def dashboard_overview(
         .filter(
             Sale.organization_id == organization_id,
             Sale.sale_date >= week_start,
+            Sale.sale_date < tomorrow_start,
+            Sale.sale_date < now_utc,
         )
         .scalar()
         or 0
@@ -172,6 +215,7 @@ def dashboard_overview(
         .filter(
             Sale.organization_id == organization_id,
             Sale.sale_date >= month_start,
+            Sale.sale_date < now_utc,
         )
         .scalar()
         or 0
@@ -181,7 +225,9 @@ def dashboard_overview(
         db.query(func.count(Sale.id))
         .filter(
             Sale.organization_id == organization_id,
-            Sale.sale_date >= today,
+            Sale.sale_date >= today_start,
+            Sale.sale_date < tomorrow_start,
+            Sale.sale_date < now_utc,
         )
         .scalar()
         or 0
@@ -378,7 +424,7 @@ def get_expiring_items(
         .all()
     )
 
-    today = date.today()
+    today = get_ist_today()
 
     result = []
 
