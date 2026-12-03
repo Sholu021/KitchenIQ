@@ -30,7 +30,7 @@ def get_last_seven_days_sales_trend(
     today=None,
 ):
     """Return seven IST calendar days of sales totals using one SQL query."""
-    from datetime import date, datetime, time, timedelta, UTC
+    from datetime import datetime, time, timedelta, UTC
     from zoneinfo import ZoneInfo
     from sqlalchemy import case
 
