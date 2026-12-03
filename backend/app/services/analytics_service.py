@@ -1,7 +1,7 @@
 from sqlalchemy.orm import Session
 from datetime import date, timedelta, datetime, UTC
 from sqlalchemy import func
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import contains_eager, joinedload
 
 from app.models.models import (
     Product,
@@ -93,10 +93,15 @@ def calculate_inventory_value(
 def calculate_inventory_health_score(
     db: Session,
     organization_id: int,
+    low_stock_products: list | None = None,
 ):
-    low_stock = get_low_stock_products(
-        db=db,
-        organization_id=organization_id,
+    low_stock = (
+        low_stock_products
+        if low_stock_products is not None
+        else get_low_stock_products(
+            db=db,
+            organization_id=organization_id,
+        )
     )
 
     expiring = get_expiring_batches(
@@ -318,6 +323,7 @@ def get_expiring_batches(
             Batch.expiry_date <= limit,
             Product.is_finished_product == False,
         )
+        .options(contains_eager(Batch.product))
         .order_by(Batch.expiry_date.asc())
         .all()
     )

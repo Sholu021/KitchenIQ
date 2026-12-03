@@ -562,10 +562,12 @@ def get_profit_summary(
     month_start = get_ist_month_bounds(today)[0]
     now_utc = datetime.now(UTC)
 
-    # Today's Revenue
-    revenue_today = (
+    # Aggregate revenue, COGS, and profit together for each IST period.
+    today_totals = (
         db.query(
-            func.coalesce(func.sum(Sale.total_amount), 0.0)
+            func.coalesce(func.sum(Sale.total_amount), 0.0),
+            func.coalesce(func.sum(Sale.cost_of_goods_sold), 0.0),
+            func.coalesce(func.sum(Sale.gross_profit), 0.0),
         )
         .filter(
             Sale.organization_id == org_id,
@@ -573,75 +575,24 @@ def get_profit_summary(
             Sale.sale_date < tomorrow_start,
             Sale.sale_date < now_utc,
         )
-        .scalar()
+        .one()
     )
-
-    # Today's COGS
-    cogs_today = (
+    month_totals = (
         db.query(
-            func.coalesce(func.sum(Sale.cost_of_goods_sold), 0.0)
-        )
-        .filter(
-            Sale.organization_id == org_id,
-            Sale.sale_date >= today_start,
-            Sale.sale_date < tomorrow_start,
-            Sale.sale_date < now_utc,
-        )
-        .scalar()
-    )
-
-    # Today's Profit
-    profit_today = (
-        db.query(
-            func.coalesce(func.sum(Sale.gross_profit), 0.0)
-        )
-        .filter(
-            Sale.organization_id == org_id,
-            Sale.sale_date >= today_start,
-            Sale.sale_date < tomorrow_start,
-            Sale.sale_date < now_utc,
-        )
-        .scalar()
-    )
-
-    # Monthly Revenue
-    revenue_month = (
-        db.query(
-            func.coalesce(func.sum(Sale.total_amount), 0.0)
+            func.coalesce(func.sum(Sale.total_amount), 0.0),
+            func.coalesce(func.sum(Sale.cost_of_goods_sold), 0.0),
+            func.coalesce(func.sum(Sale.gross_profit), 0.0),
         )
         .filter(
             Sale.organization_id == org_id,
             Sale.sale_date >= month_start,
             Sale.sale_date < now_utc,
         )
-        .scalar()
+        .one()
     )
 
-    # Monthly COGS
-    cogs_month = (
-        db.query(
-            func.coalesce(func.sum(Sale.cost_of_goods_sold), 0.0)
-        )
-        .filter(
-            Sale.organization_id == org_id,
-            Sale.sale_date >= month_start,
-            Sale.sale_date < now_utc,
-        )
-        .scalar()
-    )
-
-    # Monthly Profit
-    profit_month = (
-        db.query(
-            func.coalesce(func.sum(Sale.gross_profit), 0.0)
-        )
-        .filter(
-            Sale.organization_id == org_id,
-            Sale.sale_date >= month_start,
-            Sale.sale_date < now_utc,
-        )
-        .scalar()
-    )
+    revenue_today, cogs_today, profit_today = today_totals
+    revenue_month, cogs_month, profit_month = month_totals
 
     today_margin = (
         (profit_today / revenue_today) * 100
@@ -687,42 +638,28 @@ def executive_summary(
 ):
     org_id = current_user.organization_id
 
-    # Revenue
-    revenue = (
-        db.query(func.coalesce(func.sum(Sale.total_amount), 0.0))
+    # Fetch all-time sales KPIs in one organization-scoped aggregate.
+    sales_totals = (
+        db.query(
+            func.coalesce(func.sum(Sale.total_amount), 0.0),
+            func.count(Sale.id),
+            func.coalesce(func.sum(Sale.gross_profit), 0.0),
+            func.coalesce(func.sum(Sale.cost_of_goods_sold), 0.0),
+        )
         .filter(Sale.organization_id == org_id)
-        .scalar()
+        .one()
     )
-
-    # Total Orders
-    total_orders = (
-        db.query(func.count(Sale.id))
-        .filter(Sale.organization_id == org_id)
-        .scalar()
-    )
+    revenue, total_orders, profit, food_cost = sales_totals
 
     average_order_value = (
         round(revenue / total_orders, 2)
         if total_orders > 0
         else 0
     )
-
-    # Profit
-    profit = (
-        db.query(func.coalesce(func.sum(Sale.gross_profit), 0.0))
-        .filter(Sale.organization_id == org_id)
-        .scalar()
-    )
     gross_margin_percentage = (
         round((profit / revenue) * 100, 2)
         if revenue > 0
         else 0
-    )
-    # Total Cost of Goods Sold
-    food_cost = (
-        db.query(func.coalesce(func.sum(Sale.cost_of_goods_sold), 0.0))
-        .filter(Sale.organization_id == org_id)
-        .scalar()
     )
     food_cost_percentage = (
         round((food_cost / revenue) * 100, 2)
