@@ -7,7 +7,8 @@ from app.models.models import Product
 from app.services.dashboard_service import _measure_dashboard_phase
 
 
-def test_dashboard_phase_helper_logs_elapsed_time(caplog):
+def test_dashboard_phase_helper_logs_elapsed_time(caplog, monkeypatch):
+    monkeypatch.setenv("ENABLE_PERFORMANCE_DIAGNOSTICS", "true")
     with caplog.at_level("INFO", logger="app.services.dashboard_service"):
         result = _measure_dashboard_phase(
             "inventory_valuation",
@@ -82,7 +83,10 @@ def test_executive_summary_query_count_with_real_services_and_tenant_scope(
 
 
 
-def test_inventory_valuation_subphases_preserve_fefo_result(db, seed_test_data, caplog):
+def test_inventory_valuation_subphases_preserve_fefo_result(
+    db, seed_test_data, caplog, monkeypatch
+):
+    monkeypatch.setenv("ENABLE_PERFORMANCE_DIAGNOSTICS", "true")
     from datetime import date, datetime, timedelta
 
     from app.models.models import Batch, Product
@@ -152,8 +156,9 @@ def test_inventory_valuation_subphases_preserve_fefo_result(db, seed_test_data, 
 
 
 def test_inventory_health_diagnostics_cover_component_phases(
-    db, seed_test_data, caplog
+    db, seed_test_data, caplog, monkeypatch
 ):
+    monkeypatch.setenv("ENABLE_PERFORMANCE_DIAGNOSTICS", "true")
     from app.services.analytics_service import calculate_inventory_health_score
 
     organization_id = seed_test_data["org_a_id"]
@@ -190,8 +195,9 @@ def test_inventory_health_diagnostics_cover_component_phases(
 
 
 def test_dead_stock_query_filters_by_calendar_date_without_changing_results(
-    db, seed_test_data, caplog
+    db, seed_test_data, caplog, monkeypatch
 ):
+    monkeypatch.setenv("ENABLE_PERFORMANCE_DIAGNOSTICS", "true")
     from datetime import date, datetime, time, timedelta, UTC
 
     from app.models.models import Batch, Product
@@ -255,3 +261,27 @@ def test_dead_stock_query_filters_by_calendar_date_without_changing_results(
     assert result[0]["expiry_date"] == today + timedelta(days=60)
     assert "dead_stock_query_execute" in caplog.text
     assert "dead_stock_result_fetch" in caplog.text
+
+
+
+def test_performance_diagnostics_require_explicit_opt_in(monkeypatch):
+    from app.core.performance_diagnostics import diagnostics_enabled
+
+    monkeypatch.delenv("ENABLE_PERFORMANCE_DIAGNOSTICS", raising=False)
+    assert diagnostics_enabled() is False
+
+    monkeypatch.setenv("ENABLE_PERFORMANCE_DIAGNOSTICS", "true")
+    assert diagnostics_enabled() is True
+
+
+def test_db_roundtrip_diagnostic_returns_404_when_disabled(monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+
+    from app.api.v1.dashboard import diagnostic_db_roundtrip
+
+    monkeypatch.delenv("ENABLE_PERFORMANCE_DIAGNOSTICS", raising=False)
+    with pytest.raises(HTTPException) as exc_info:
+        diagnostic_db_roundtrip()
+
+    assert exc_info.value.status_code == 404

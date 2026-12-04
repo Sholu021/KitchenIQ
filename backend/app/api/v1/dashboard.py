@@ -2,11 +2,12 @@ from datetime import datetime, date, timedelta, UTC
 import math
 import statistics
 import time
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy import func, and_, select, text
 
 from app.core.deps import get_db, get_current_user, require_staff, require_owner
+from app.core.performance_diagnostics import diagnostics_enabled
 from app.models.models import (
     User,
     Sale,
@@ -978,6 +979,9 @@ def diagnostic_db_roundtrip(
     current_user: User = Depends(require_owner),
 ):
     """Temporary owner-only staging diagnostic for warm DB round-trip latency."""
+    if not diagnostics_enabled():
+        raise HTTPException(status_code=404, detail="Not found")
+
     samples_ms = []
     for _ in range(12):
         started = time.perf_counter()

@@ -4,6 +4,8 @@ from datetime import date, datetime, time, timedelta, UTC
 import logging
 from time import perf_counter
 from zoneinfo import ZoneInfo
+
+from app.core.performance_diagnostics import diagnostics_enabled
 from app.models.models import (
     Sale,
     SaleItem,
@@ -31,6 +33,8 @@ logger = logging.getLogger(__name__)
 
 def _measure_dashboard_phase(phase: str, operation):
     """Log elapsed time for one dashboard overview phase without user data."""
+    if not diagnostics_enabled():
+        return operation()
     started = perf_counter()
     try:
         return operation()

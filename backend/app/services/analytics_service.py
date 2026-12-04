@@ -5,11 +5,15 @@ from time import perf_counter
 from sqlalchemy import func
 from sqlalchemy.orm import contains_eager, joinedload
 
+from app.core.performance_diagnostics import diagnostics_enabled
+
 logger = logging.getLogger(__name__)
 
 
 def _measure_inventory_valuation_phase(phase: str, operation):
     """Log one inventory valuation sub-phase without business data."""
+    if not diagnostics_enabled():
+        return operation()
     started = perf_counter()
     try:
         return operation()
@@ -32,6 +36,8 @@ from app.models.models import (
 
 def _measure_inventory_health_phase(phase: str, operation):
     """Log one inventory-health sub-phase without business data."""
+    if not diagnostics_enabled():
+        return operation()
     started = perf_counter()
     try:
         return operation()
@@ -55,10 +61,11 @@ def calculate_inventory_value(
     product_query_started = perf_counter()
     product_result = db.execute(product_query.statement)
     product_execute_ms = (perf_counter() - product_query_started) * 1000
-    logger.info(
-        "INVENTORY_VALUATION_PHASE phase=product_query_execute elapsed_ms=%.2f",
-        product_execute_ms,
-    )
+    if diagnostics_enabled():
+        logger.info(
+            "INVENTORY_VALUATION_PHASE phase=product_query_execute elapsed_ms=%.2f",
+            product_execute_ms,
+        )
 
     products = _measure_inventory_valuation_phase(
         "product_result_fetch",
@@ -96,10 +103,11 @@ def calculate_inventory_value(
     batch_execute_started = perf_counter()
     batch_result = db.execute(batch_query.statement)
     batch_execute_ms = (perf_counter() - batch_execute_started) * 1000
-    logger.info(
-        "INVENTORY_VALUATION_PHASE phase=batch_query_execute elapsed_ms=%.2f",
-        batch_execute_ms,
-    )
+    if diagnostics_enabled():
+        logger.info(
+            "INVENTORY_VALUATION_PHASE phase=batch_query_execute elapsed_ms=%.2f",
+            batch_execute_ms,
+        )
 
     batches = _measure_inventory_valuation_phase(
         "batch_result_fetch",
@@ -166,14 +174,6 @@ def calculate_inventory_value(
         "fefo_valuation",
         calculate_values,
     )
-
-    return {
-        "inventory_value": round(inventory_value, 2),
-        "raw_material_value": round(raw_material_value, 2),
-        "finished_goods_value": round(finished_goods_value, 2),
-        "active_batches": active_batches,
-        "total_units": round(total_units, 2),
-    }
 
 def calculate_inventory_health_score(
     db: Session,
@@ -283,10 +283,11 @@ def get_dead_stock(
     # shape; this is instrumentation only.
     dead_stock_execute_started = perf_counter()
     dead_stock_result = db.execute(batch_query.statement)
-    logger.info(
-        "INVENTORY_HEALTH_PHASE phase=dead_stock_query_execute elapsed_ms=%.2f",
-        (perf_counter() - dead_stock_execute_started) * 1000,
-    )
+    if diagnostics_enabled():
+        logger.info(
+            "INVENTORY_HEALTH_PHASE phase=dead_stock_query_execute elapsed_ms=%.2f",
+            (perf_counter() - dead_stock_execute_started) * 1000,
+        )
 
     batches = _measure_inventory_health_phase(
         "dead_stock_result_fetch",

@@ -4,6 +4,7 @@ Only selected dashboard and AI Insights routes are measured. No SQL text,
 parameters, user identifiers, or request bodies are logged.
 """
 import logging
+import os
 from contextvars import ContextVar
 from time import perf_counter
 
@@ -14,6 +15,24 @@ from app.core.database import engine
 logger = logging.getLogger(__name__)
 _request_metrics: ContextVar[dict | None] = ContextVar("request_sql_metrics", default=None)
 _query_started: ContextVar[float | None] = ContextVar("query_started", default=None)
+_listeners_registered = False
+
+
+def diagnostics_enabled() -> bool:
+    """Return whether temporary performance diagnostics are explicitly enabled."""
+    return os.getenv("ENABLE_PERFORMANCE_DIAGNOSTICS", "").strip().lower() in {
+        "1", "true", "yes", "on"
+    }
+
+
+def _ensure_sql_listeners():
+    """Install SQL timing hooks only when diagnostics are explicitly enabled."""
+    global _listeners_registered
+    if _listeners_registered or not diagnostics_enabled():
+        return
+    event.listen(engine, "before_cursor_execute", _before_cursor_execute)
+    event.listen(engine, "after_cursor_execute", _after_cursor_execute)
+    _listeners_registered = True
 
 _TARGET_PATHS = {
     "/api/v1/dashboard/overview",
@@ -41,14 +60,12 @@ def _after_cursor_execute(conn, cursor, statement, parameters, context, executem
     _query_started.set(None)
 
 
-event.listen(engine, "before_cursor_execute", _before_cursor_execute)
-event.listen(engine, "after_cursor_execute", _after_cursor_execute)
-
-
 async def profile_request(request, call_next):
     path = request.url.path
-    if path not in _TARGET_PATHS:
+    if not diagnostics_enabled() or path not in _TARGET_PATHS:
         return await call_next(request)
+
+    _ensure_sql_listeners()
 
     metrics = {"sql_count": 0, "sql_ms": 0.0}
     token = _request_metrics.set(metrics)
