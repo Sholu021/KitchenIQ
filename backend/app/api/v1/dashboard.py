@@ -369,11 +369,17 @@ def get_inventory_summary(
         .scalar()
     )
 
+    # Match Inventory Health's seven-day expiry population: positive
+    # raw-material batches with an expiry date in the inclusive IST window.
     expiring_7_days = (
         db.query(func.count(Batch.id))
+        .join(Product, Product.id == Batch.product_id)
         .filter(
             Batch.organization_id == org_id,
+            Product.organization_id == org_id,
+            Product.is_finished_product.is_(False),
             Batch.remaining_quantity > 0,
+            Batch.expiry_date.is_not(None),
             Batch.expiry_date >= today,
             Batch.expiry_date <= in_7_days,
         )
