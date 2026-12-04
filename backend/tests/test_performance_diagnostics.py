@@ -8,7 +8,10 @@ def _request(path: str):
     return SimpleNamespace(url=SimpleNamespace(path=path))
 
 
-def test_dashboard_ai_insights_route_emits_performance_diagnostics(caplog):
+def test_dashboard_ai_insights_route_emits_performance_diagnostics(
+    caplog, monkeypatch
+):
+    monkeypatch.setenv("ENABLE_PERFORMANCE_DIAGNOSTICS", "true")
     async def call_next(_request):
         return SimpleNamespace(status_code=200)
 
@@ -27,7 +30,10 @@ def test_dashboard_ai_insights_route_emits_performance_diagnostics(caplog):
     )
 
 
-def test_unselected_route_does_not_emit_performance_diagnostics(caplog):
+def test_unselected_route_does_not_emit_performance_diagnostics(
+    caplog, monkeypatch
+):
+    monkeypatch.setenv("ENABLE_PERFORMANCE_DIAGNOSTICS", "true")
     async def call_next(_request):
         return SimpleNamespace(status_code=200)
 
