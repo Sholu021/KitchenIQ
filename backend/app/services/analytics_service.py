@@ -1,5 +1,6 @@
 from sqlalchemy.orm import Session
 from datetime import date, timedelta, datetime, UTC
+from zoneinfo import ZoneInfo
 from sqlalchemy import func
 from sqlalchemy.orm import contains_eager, joinedload
 
@@ -319,7 +320,8 @@ def get_expiring_batches(
     organization_id: int,
     days: int = 7,
 ):
-    today = date.today()
+    # Use the same India business calendar as dashboard date filters.
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
     limit = today + timedelta(days=days)
 
     batches = (
