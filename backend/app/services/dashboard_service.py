@@ -1,7 +1,11 @@
 from sqlalchemy.orm import Session
 from sqlalchemy import case, func
 from datetime import date, datetime, time, timedelta, UTC
+import logging
+from time import perf_counter
 from zoneinfo import ZoneInfo
+
+from app.core.performance_diagnostics import diagnostics_enabled
 from app.models.models import (
     Sale,
     SaleItem,
@@ -22,6 +26,24 @@ from app.services.analytics_service import (
 from app.services.notification_service import (
     unread_count,
 )
+
+
+logger = logging.getLogger(__name__)
+
+
+def _measure_dashboard_phase(phase: str, operation):
+    """Log elapsed time for one dashboard overview phase without user data."""
+    if not diagnostics_enabled():
+        return operation()
+    started = perf_counter()
+    try:
+        return operation()
+    finally:
+        logger.info(
+            "DASHBOARD_PHASE phase=%s elapsed_ms=%.2f",
+            phase,
+            (perf_counter() - started) * 1000,
+        )
 
 
 BUSINESS_TIMEZONE = ZoneInfo("Asia/Kolkata")
@@ -133,25 +155,37 @@ def dashboard_overview(
     db: Session,
     organization_id: int,
 ):
-    inventory = calculate_inventory_value(
-        db=db,
-        organization_id=organization_id,
+    inventory = _measure_dashboard_phase(
+        "inventory_valuation",
+        lambda: calculate_inventory_value(
+            db=db,
+            organization_id=organization_id,
+        ),
     )
 
-    low_stock = get_low_stock_products(
-        db=db,
-        organization_id=organization_id,
+    low_stock = _measure_dashboard_phase(
+        "low_stock_lookup",
+        lambda: get_low_stock_products(
+            db=db,
+            organization_id=organization_id,
+        ),
     )
 
-    health = calculate_inventory_health_score(
-        db=db,
-        organization_id=organization_id,
-        low_stock_products=low_stock,
+    health = _measure_dashboard_phase(
+        "inventory_health_scoring",
+        lambda: calculate_inventory_health_score(
+            db=db,
+            organization_id=organization_id,
+            low_stock_products=low_stock,
+        ),
     )
 
-    notifications = unread_count(
-        db=db,
-        organization_id=organization_id,
+    notifications = _measure_dashboard_phase(
+        "notification_retrieval",
+        lambda: unread_count(
+            db=db,
+            organization_id=organization_id,
+        ),
     )
 
     po_counts = (

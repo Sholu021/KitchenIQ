@@ -1,9 +1,13 @@
 from datetime import datetime, date, timedelta, UTC
-from fastapi import APIRouter, Depends, Query
+import math
+import statistics
+import time
+from fastapi import APIRouter, Depends, Query, HTTPException
 from sqlalchemy.orm import Session
-from sqlalchemy import func, and_, select
+from sqlalchemy import func, and_, select, text
 
-from app.core.deps import get_db, get_current_user, require_staff
+from app.core.deps import get_db, get_current_user, require_staff, require_owner
+from app.core.performance_diagnostics import diagnostics_enabled
 from app.models.models import (
     User,
     Sale,
@@ -968,3 +972,34 @@ def ai_insights(
         db=db,
         organization_id=current_user.organization_id,
     )
+
+@router.get("/_diagnostics/db-roundtrip")
+def diagnostic_db_roundtrip(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_owner),
+):
+    """Temporary owner-only staging diagnostic for warm DB round-trip latency."""
+    if not diagnostics_enabled():
+        raise HTTPException(status_code=404, detail="Not found")
+
+    samples_ms = []
+    for _ in range(12):
+        started = time.perf_counter()
+        result = db.execute(text("SELECT 1")).scalar_one()
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        if result != 1:
+            raise RuntimeError("Database connectivity check returned an unexpected result.")
+        samples_ms.append(elapsed_ms)
+
+    ordered = sorted(samples_ms)
+    p95_index = min(math.ceil(0.95 * len(ordered)) - 1, len(ordered) - 1)
+    return {
+        "diagnostic": "warm_database_round_trip",
+        "samples": len(samples_ms),
+        "average_ms": round(statistics.mean(samples_ms), 2),
+        "median_ms": round(statistics.median(samples_ms), 2),
+        "minimum_ms": round(ordered[0], 2),
+        "maximum_ms": round(ordered[-1], 2),
+        "p95_ms": round(ordered[p95_index], 2),
+        "note": "Measured inside the authenticated API request after authentication queries; excludes cold connection setup.",
+    }
