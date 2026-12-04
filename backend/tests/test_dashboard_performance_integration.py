@@ -104,6 +104,25 @@ def test_inventory_valuation_subphases_preserve_fefo_result(
     db.add(product)
     db.flush()
 
+    legacy_finished_product = Product(
+        organization_id=organization_id,
+        name="Legacy Finished Item",
+        unit="each",
+        current_stock=3,
+        cost_price=4,
+        is_finished_product=True,
+    )
+    other_org_product = Product(
+        organization_id=seed_test_data["org_b_id"],
+        name="Other Tenant Product",
+        unit="kg",
+        current_stock=500,
+        cost_price=50,
+        is_finished_product=False,
+    )
+    db.add_all([legacy_finished_product, other_org_product])
+    db.flush()
+
     db.add_all(
         [
             Batch(
@@ -133,12 +152,15 @@ def test_inventory_valuation_subphases_preserve_fefo_result(
     with caplog.at_level("INFO", logger="app.services.analytics_service"):
         result = calculate_inventory_value(db=db, organization_id=organization_id)
 
+    # Batch quantities exceed the product ledger, so FEFO valuation is
+    # capped at 10 units. Legacy finished stock uses cost_price, and the
+    # other tenant's product must not contribute to any total.
     assert result == {
-        "inventory_value": 42.0,
+        "inventory_value": 54.0,
         "raw_material_value": 42.0,
-        "finished_goods_value": 0.0,
+        "finished_goods_value": 12.0,
         "active_batches": 2,
-        "total_units": 10.0,
+        "total_units": 13.0,
     }
 
     for phase in (
