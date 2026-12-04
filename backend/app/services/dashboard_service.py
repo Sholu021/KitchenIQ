@@ -437,25 +437,38 @@ def get_expired_items(
     db: Session,
     organization_id: int,
 ):
-    """Return positive-stock batches with an expiry date before IST today."""
+    """Return the total expired-batch count and a capped 10-item preview."""
     today = get_ist_today()
+
+    expired_filters = (
+        Batch.organization_id == organization_id,
+        Product.organization_id == organization_id,
+        Batch.remaining_quantity > 0,
+        Batch.expiry_date.isnot(None),
+        Batch.expiry_date < today,
+    )
+
+    total_count = (
+        db.query(func.count(Batch.id))
+        .join(Product, Product.id == Batch.product_id)
+        .filter(*expired_filters)
+        .scalar()
+    )
 
     batches = (
         db.query(Batch)
         .join(Product, Product.id == Batch.product_id)
-        .filter(
-            Batch.organization_id == organization_id,
-            Product.organization_id == organization_id,
-            Batch.remaining_quantity > 0,
-            Batch.expiry_date.isnot(None),
-            Batch.expiry_date < today,
-        )
+        .filter(*expired_filters)
         .order_by(Batch.expiry_date.asc(), Batch.id.asc())
         .limit(10)
         .all()
     )
 
-    return _serialize_expiry_batches(batches, today)
+    return {
+        "count": int(total_count or 0),
+        "items": _serialize_expiry_batches(batches, today),
+    }
+
 
 def get_inventory_value_trend(
     db: Session,
