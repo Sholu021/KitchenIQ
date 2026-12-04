@@ -47,3 +47,18 @@ def test_unselected_route_does_not_emit_performance_diagnostics(
 
     assert response.status_code == 200
     assert "PERF_DIAG" not in caplog.text
+
+
+
+def test_ai_timing_logs_require_explicit_opt_in(caplog, monkeypatch):
+    from app.services.ai_service import _log_ai_performance
+
+    monkeypatch.delenv("ENABLE_PERFORMANCE_DIAGNOSTICS", raising=False)
+    with caplog.at_level("INFO", logger="app.services.ai_service"):
+        _log_ai_performance("PERF_DIAG ai_insights provider_ms=%.2f", 12.5)
+    assert "PERF_DIAG ai_insights" not in caplog.text
+
+    monkeypatch.setenv("ENABLE_PERFORMANCE_DIAGNOSTICS", "true")
+    with caplog.at_level("INFO", logger="app.services.ai_service"):
+        _log_ai_performance("PERF_DIAG ai_insights provider_ms=%.2f", 12.5)
+    assert "PERF_DIAG ai_insights provider_ms=12.50" in caplog.text
