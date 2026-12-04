@@ -32,6 +32,7 @@ from app.services.dashboard_service import (
     get_top_selling_recipes,
     get_low_stock_items,
     get_expiring_items,
+    get_expired_items,
     get_inventory_value_trend,
     get_inventory_turnover,
 )
@@ -828,6 +829,16 @@ def expiring_items(
     current_user: User = Depends(require_staff),
 ):
     return get_expiring_items(
+        db=db,
+        organization_id=current_user.organization_id,
+    )
+
+@router.get("/expired-items")
+def expired_items(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_staff),
+):
+    return get_expired_items(
         db=db,
         organization_id=current_user.organization_id,
     )
