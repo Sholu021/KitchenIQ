@@ -515,30 +515,30 @@ def _build_demand_forecast(
     def build_forecast():
         forecast = []
         for product in products:
-        total_used = consumption_by_product.get(product.id, 0) or 0
-        avg_daily_usage = round(float(total_used) / 30, 2)
+            total_used = consumption_by_product.get(product.id, 0) or 0
+            avg_daily_usage = round(float(total_used) / 30, 2)
 
-        if avg_daily_usage > 0:
-            days_remaining = round(
-                product.current_stock / avg_daily_usage,
-                1,
-            )
+            if avg_daily_usage > 0:
+                days_remaining = round(
+                    product.current_stock / avg_daily_usage,
+                    1,
+                )
 
-            lead_time = 3          # supplier delivery days
-            safety_stock = 7       # safety buffer
+                lead_time = 3          # supplier delivery days
+                safety_stock = 7       # safety buffer
 
-            target_stock = (
-                avg_daily_usage *
-                (lead_time + safety_stock)
-            )
-            target_stock = max(target_stock, product.reorder_level)
-            recommended_order = max(
-                0,
-                round(target_stock - product.current_stock, 2),
-            )
-        else:
-            days_remaining = None
-            recommended_order = 0
+                target_stock = (
+                    avg_daily_usage *
+                    (lead_time + safety_stock)
+                )
+                target_stock = max(target_stock, product.reorder_level)
+                recommended_order = max(
+                    0,
+                    round(target_stock - product.current_stock, 2),
+                )
+            else:
+                days_remaining = None
+                recommended_order = 0
 
             forecast.append(
                 {
@@ -562,7 +562,6 @@ def _build_demand_forecast(
         "forecast_calculation",
         build_forecast,
     )
-
 
 def demand_forecast(
     db: Session,
