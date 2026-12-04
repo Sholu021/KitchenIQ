@@ -331,16 +331,12 @@ def get_inventory_summary(
         .scalar()
     )
 
-    total_stock_value = (
-        db.query(
-            func.coalesce(
-                func.sum(Product.current_stock * Product.cost_price),
-                0,
-            )
-        )
-        .filter(Product.organization_id == org_id)
-        .scalar()
-    )
+    # Use the shared batch-aware valuation so this summary matches
+    # dashboard overview and executive-summary inventory values.
+    total_stock_value = calculate_inventory_value(
+        db=db,
+        organization_id=org_id,
+    )["inventory_value"]
 
     low_stock_products = (
         db.query(func.count(Product.id))
@@ -388,8 +384,11 @@ def get_inventory_summary(
 
     expiring_30_days = (
         db.query(func.count(Batch.id))
+        .join(Product, Product.id == Batch.product_id)
         .filter(
             Batch.organization_id == org_id,
+            Product.organization_id == org_id,
+            Product.is_finished_product.is_(False),
             Batch.remaining_quantity > 0,
             Batch.expiry_date > in_7_days,
             Batch.expiry_date <= in_30_days,
@@ -397,6 +396,8 @@ def get_inventory_summary(
         .scalar()
     )
 
+    # At-risk value uses the same raw-material population as expiry
+    # reporting: positive stock expiring from today through day 30 (inclusive).
     inventory_value_at_risk = (
         db.query(
             func.coalesce(
@@ -406,9 +407,13 @@ def get_inventory_summary(
                 0,
             )
         )
+        .join(Product, Product.id == Batch.product_id)
         .filter(
             Batch.organization_id == org_id,
+            Product.organization_id == org_id,
+            Product.is_finished_product.is_(False),
             Batch.remaining_quantity > 0,
+            Batch.expiry_date >= today,
             Batch.expiry_date <= in_30_days,
         )
         .scalar()
