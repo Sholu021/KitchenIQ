@@ -149,3 +149,40 @@ def test_inventory_valuation_subphases_preserve_fefo_result(db, seed_test_data, 
             f"INVENTORY_VALUATION_PHASE phase={phase} elapsed_ms="
             in caplog.text
         )
+
+
+def test_inventory_health_diagnostics_cover_component_phases(
+    db, seed_test_data, caplog
+):
+    from app.services.analytics_service import calculate_inventory_health_score
+
+    organization_id = seed_test_data["org_a_id"]
+
+    with caplog.at_level("INFO", logger="app.services.analytics_service"):
+        result = calculate_inventory_health_score(
+            db=db,
+            organization_id=organization_id,
+            low_stock_products=[],
+        )
+
+    assert result["score"] == 100
+    assert result["grade"] == "A"
+
+    for phase in (
+        "expiring_batches",
+        "expiring_query_fetch",
+        "expiring_result_build",
+        "dead_stock",
+        "dead_stock_query_fetch",
+        "dead_stock_processing",
+        "inventory_health",
+        "forecast_products_fetch",
+        "consumption_aggregation",
+        "forecast_calculation",
+        "status_classification",
+        "health_score_calculation",
+    ):
+        assert (
+            f"INVENTORY_HEALTH_PHASE phase={phase} elapsed_ms="
+            in caplog.text
+        )
