@@ -251,87 +251,81 @@ def test_sales_trend_seven_days_uses_ist_calendar_buckets_and_one_query(
 def test_postgresql_sales_trend_builds_ist_grouped_query_and_excludes_future_sales(
     monkeypatch,
 ):
-    """Exercise the PostgreSQL SQL path without requiring a live PG service."""
-    from datetime import date
-    from types import SimpleNamespace
+    """Exercise the PostgreSQL-specific query against the CI PostgreSQL service."""
+    import os
 
-    from sqlalchemy import select
-    from sqlalchemy.dialects import postgresql
+    import pytest
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
 
-    organization_id = 41
-    monkeypatch.setattr(report_service, "datetime", FrozenDateTime)
+    from app.core.database import Base
 
-    class CapturedQuery:
-        def __init__(self, entities):
-            self.entities = entities
-            self.filters = ()
-            self.groups = ()
-            self.orders = ()
+    postgres_url = os.getenv("TEST_POSTGRES_URL")
+    if not postgres_url:
+        pytest.skip("TEST_POSTGRES_URL is not configured")
 
-        def filter(self, *criteria):
-            self.filters = criteria
-            return self
+    engine = create_engine(postgres_url)
+    Base.metadata.create_all(bind=engine)
+    try:
+        with Session(engine) as db:
+            organization = Organization(name="Postgres IST Sales Trend")
+            other_organization = Organization(name="Postgres Other Tenant")
+            db.add_all([organization, other_organization])
+            db.flush()
+            organization_id = organization.id
 
-        def group_by(self, *expressions):
-            self.groups = expressions
-            return self
+            # Sale.sale_date is TIMESTAMP WITH TIME ZONE in PostgreSQL.
+            # Frozen now is 12:00 IST / 06:30 UTC. The 08:30 UTC row is
+            # later today and must not appear in the current-day bucket.
+            db.add_all([
+                Sale(
+                    organization_id=organization_id,
+                    sale_date=datetime(2026, 12, 2, 18, 29, 59, tzinfo=ZoneInfo("UTC")),
+                    total_amount=10,
+                    gross_profit=2,
+                ),
+                Sale(
+                    organization_id=organization_id,
+                    sale_date=datetime(2026, 12, 2, 18, 30, 0, tzinfo=ZoneInfo("UTC")),
+                    total_amount=100,
+                    gross_profit=25,
+                ),
+                Sale(
+                    organization_id=organization_id,
+                    sale_date=datetime(2026, 12, 3, 4, 30, 0, tzinfo=ZoneInfo("UTC")),
+                    total_amount=50,
+                    gross_profit=10,
+                ),
+                Sale(
+                    organization_id=organization_id,
+                    sale_date=datetime(2026, 12, 3, 8, 30, 0, tzinfo=ZoneInfo("UTC")),
+                    total_amount=888,
+                    gross_profit=888,
+                ),
+                Sale(
+                    organization_id=other_organization.id,
+                    sale_date=datetime(2026, 12, 3, 4, 0, 0, tzinfo=ZoneInfo("UTC")),
+                    total_amount=999,
+                    gross_profit=999,
+                ),
+            ])
+            db.commit()
 
-        def order_by(self, *expressions):
-            self.orders = expressions
-            return self
+            monkeypatch.setattr(report_service, "datetime", FrozenDateTime)
+            result = report_service.sales_trend(
+                db,
+                organization_id,
+                days=1,
+                calendar_day=True,
+            )
 
-        def all(self):
-            # Simulated grouped PostgreSQL row: two completed orders today.
-            return [SimpleNamespace(
-                date=date(2026, 12, 3),
-                revenue=150.0,
-                profit=35.0,
-                orders=2,
-            )]
-
-    captured = {}
-
-    def query(*entities):
-        captured["query"] = CapturedQuery(entities)
-        return captured["query"]
-
-    db = SimpleNamespace(
-        get_bind=lambda: SimpleNamespace(
-            dialect=SimpleNamespace(name="postgresql")
-        ),
-        query=query,
-    )
-
-    result = report_service.sales_trend(
-        db,
-        organization_id,
-        days=1,
-        calendar_day=True,
-    )
-
-    statement = (
-        select(*captured["query"].entities)
-        .where(*captured["query"].filters)
-        .group_by(*captured["query"].groups)
-        .order_by(*captured["query"].orders)
-    )
-    compiled = statement.compile(dialect=postgresql.dialect())
-    sql = str(compiled).lower()
-
-    assert "timezone(" in sql
-    assert "asia/kolkata" in str(compiled)
-    assert "sales.organization_id" in sql
-    assert "sales.sale_date >=" in sql
-    assert "sales.sale_date <" in sql
-
-    # Frozen clock is 12:00 IST (06:30 UTC); the SQL upper bound must
-    # exclude a later same-day sale, not extend to next IST midnight.
-    parameters = list(compiled.params.values())
-    assert datetime(2026, 12, 3, 6, 30, tzinfo=ZoneInfo("UTC")) in parameters
-    assert result == [{
-        "date": "2026-12-03",
-        "revenue": 150.0,
-        "profit": 35.0,
-        "orders": 2,
-        "average_order_value": 75.0,
-    }]
+            assert result == [{
+                "date": "2026-12-03",
+                "revenue": 150.0,
+                "profit": 35.0,
+                "orders": 2,
+                "average_order_value": 75.0,
+            }]
+    finally:
+        Base.metadata.drop_all(bind=engine)
+        engine.dispose()
