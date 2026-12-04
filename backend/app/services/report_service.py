@@ -1,4 +1,5 @@
-from datetime import datetime, timedelta, UTC
+from datetime import datetime, timedelta, UTC, time
+from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
@@ -9,9 +10,134 @@ def sales_trend(
     db: Session,
     organization_id: int,
     days: int = 30,
+    calendar_day: bool = False,
 ):
-    start_date = datetime.now(UTC) - timedelta(days=days)
+    if calendar_day:
+        # Dashboard chart periods use IST calendar dates, not rolling UTC
+        # windows. Sale.sale_date is stored as a UTC timestamp.
+        from sqlalchemy import case
 
+        business_timezone = ZoneInfo("Asia/Kolkata")
+        local_today = datetime.now(business_timezone).date()
+        first_day = local_today - timedelta(days=days - 1)
+        local_start = datetime.combine(
+            first_day,
+            time.min,
+            tzinfo=business_timezone,
+        )
+        local_end = datetime.combine(
+            local_today + timedelta(days=1),
+            time.min,
+            tzinfo=business_timezone,
+        )
+        start_date = local_start.astimezone(UTC)
+        end_date = local_end.astimezone(UTC)
+
+        if db.get_bind().dialect.name == "postgresql":
+            # PostgreSQL can group by the business-local date directly without
+            # returning every sale row or generating hundreds of CASE columns.
+            local_sale_date = func.date(
+                func.timezone("Asia/Kolkata", Sale.sale_date)
+            )
+            rows = (
+                db.query(
+                    local_sale_date.label("date"),
+                    func.coalesce(func.sum(Sale.total_amount), 0.0).label("revenue"),
+                    func.coalesce(func.sum(Sale.gross_profit), 0.0).label("profit"),
+                    func.count(Sale.id).label("orders"),
+                )
+                .filter(
+                    Sale.organization_id == organization_id,
+                    Sale.sale_date >= start_date,
+                    Sale.sale_date < end_date,
+                )
+                .group_by(local_sale_date)
+                .order_by(local_sale_date)
+                .all()
+            )
+            totals = {
+                str(row.date): (
+                    float(row.revenue or 0),
+                    float(row.profit or 0),
+                    int(row.orders or 0),
+                )
+                for row in rows
+            }
+        else:
+            # SQLite test databases do not provide PostgreSQL's timezone()
+            # function. Use one conditional aggregate query as a portable
+            # test fallback while preserving the same IST day boundaries.
+            day_ranges = []
+            for offset in range(days):
+                local_day = first_day + timedelta(days=offset)
+                day_start = datetime.combine(
+                    local_day,
+                    time.min,
+                    tzinfo=business_timezone,
+                ).astimezone(UTC)
+                day_end = datetime.combine(
+                    local_day + timedelta(days=1),
+                    time.min,
+                    tzinfo=business_timezone,
+                ).astimezone(UTC)
+                day_ranges.append((local_day, day_start, day_end))
+
+            aggregates = []
+            for offset, (_, day_start, day_end) in enumerate(day_ranges):
+                in_day = (
+                    (Sale.sale_date >= day_start)
+                    & (Sale.sale_date < day_end)
+                )
+                aggregates.extend([
+                    func.coalesce(
+                        func.sum(case((in_day, Sale.total_amount), else_=0.0)),
+                        0.0,
+                    ).label(f"revenue_{offset}"),
+                    func.coalesce(
+                        func.sum(case((in_day, Sale.gross_profit), else_=0.0)),
+                        0.0,
+                    ).label(f"profit_{offset}"),
+                    func.coalesce(
+                        func.sum(case((in_day, 1), else_=0)),
+                        0,
+                    ).label(f"orders_{offset}"),
+                ])
+
+            row = (
+                db.query(*aggregates)
+                .filter(
+                    Sale.organization_id == organization_id,
+                    Sale.sale_date >= start_date,
+                    Sale.sale_date < end_date,
+                )
+                .one()
+            )
+            totals = {
+                local_day.isoformat(): (
+                    float(row[offset * 3] or 0),
+                    float(row[offset * 3 + 1] or 0),
+                    int(row[offset * 3 + 2] or 0),
+                )
+                for offset, (local_day, _, _) in enumerate(day_ranges)
+            }
+
+        result = []
+        for offset in range(days):
+            local_day = first_day + timedelta(days=offset)
+            revenue, profit, orders = totals.get(
+                local_day.isoformat(),
+                (0.0, 0.0, 0),
+            )
+            result.append({
+                "date": local_day.isoformat(),
+                "revenue": round(revenue, 2),
+                "profit": round(profit, 2),
+                "orders": orders,
+                "average_order_value": round(revenue / orders, 2) if orders else 0,
+            })
+        return result
+
+    start_date = datetime.now(UTC) - timedelta(days=days)
     rows = (
         db.query(
             func.date(Sale.sale_date).label("date"),
@@ -23,12 +149,8 @@ def sales_trend(
             Sale.organization_id == organization_id,
             Sale.sale_date >= start_date,
         )
-        .group_by(
-            func.date(Sale.sale_date),
-        )
-        .order_by(
-            func.date(Sale.sale_date),
-        )
+        .group_by(func.date(Sale.sale_date))
+        .order_by(func.date(Sale.sale_date))
         .all()
     )
 

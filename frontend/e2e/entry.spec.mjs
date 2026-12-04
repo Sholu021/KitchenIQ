@@ -46,6 +46,28 @@ async function enterIsolatedDemo(page, routeHandler) {
 }
 
 test.describe('core workspace pages with isolated API fixtures', () => {
+  test('shows Revenue Today and Revenue This Month from the profit summary endpoint', async ({ page }) => {
+    await enterIsolatedDemo(page, async (route, path) => {
+      if (path.endsWith('/dashboard/profit-summary')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            today: { revenue: 1234.56 },
+            month: { revenue: 9876.54 },
+          }),
+        });
+        return true;
+      }
+      return false;
+    });
+
+    await expect(page.getByText('Revenue Today', { exact: true })).toBeVisible();
+    await expect(page.getByText('Revenue This Month', { exact: true })).toBeVisible();
+    await expect(page.getByText('₹1,234.56', { exact: true })).toBeVisible();
+    await expect(page.getByText('₹9,876.54', { exact: true })).toBeVisible();
+  });
+
   test('products, recipes, inventory, and purchase orders render without production API access', async ({ page }) => {
     await enterIsolatedDemo(page);
 

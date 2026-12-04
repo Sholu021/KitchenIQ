@@ -1,6 +1,7 @@
 from sqlalchemy.orm import Session
-from sqlalchemy import func
-from datetime import datetime, timedelta
+from sqlalchemy import case, func
+from datetime import date, datetime, time, timedelta, UTC
+from zoneinfo import ZoneInfo
 from app.models.models import (
     Sale,
     SaleItem,
@@ -22,6 +23,112 @@ from app.services.notification_service import (
     unread_count,
 )
 
+
+BUSINESS_TIMEZONE = ZoneInfo("Asia/Kolkata")
+
+
+def get_ist_today():
+    """Return the current business date in India Standard Time."""
+    return datetime.now(BUSINESS_TIMEZONE).date()
+
+
+def get_ist_date_bounds(day=None):
+    """Return [IST midnight, next IST midnight) as UTC-aware datetimes."""
+    day = day or get_ist_today()
+    start_local = datetime.combine(day, time.min, tzinfo=BUSINESS_TIMEZONE)
+    end_local = datetime.combine(
+        day + timedelta(days=1),
+        time.min,
+        tzinfo=BUSINESS_TIMEZONE,
+    )
+    return start_local.astimezone(UTC), end_local.astimezone(UTC)
+
+
+def get_ist_month_bounds(day=None):
+    """Return [first day of IST month, first day of next month) in UTC."""
+    day = day or get_ist_today()
+    month_start = day.replace(day=1)
+    if month_start.month == 12:
+        next_month_start = month_start.replace(
+            year=month_start.year + 1,
+            month=1,
+        )
+    else:
+        next_month_start = month_start.replace(month=month_start.month + 1)
+    return (
+        get_ist_date_bounds(month_start)[0],
+        get_ist_date_bounds(next_month_start)[0],
+    )
+
+
+
+def get_last_seven_days_sales_trend(
+    db: Session,
+    organization_id: int,
+    today=None,
+):
+    """Return seven IST calendar days of sales totals using one SQL query."""
+    from datetime import datetime, time, timedelta, UTC
+    from zoneinfo import ZoneInfo
+    from sqlalchemy import case
+
+    business_timezone = ZoneInfo("Asia/Kolkata")
+    today = today or datetime.now(business_timezone).date()
+    first_day = today - timedelta(days=6)
+
+    # Sale.sale_date is stored as a UTC timestamp. Build each IST calendar
+    # day's half-open interval, then compare using UTC-aware boundaries.
+    day_ranges = []
+    for offset in range(7):
+        local_day = first_day + timedelta(days=offset)
+        local_start = datetime.combine(
+            local_day, time.min, tzinfo=business_timezone
+        )
+        local_end = local_start + timedelta(days=1)
+        day_ranges.append((
+            local_day,
+            local_start.astimezone(UTC),
+            local_end.astimezone(UTC),
+        ))
+
+    first_start = day_ranges[0][1]
+    final_end = day_ranges[-1][2]
+    daily_totals = [
+        func.coalesce(
+            func.sum(
+                case(
+                    (
+                        (Sale.sale_date >= start_at)
+                        & (Sale.sale_date < end_at),
+                        Sale.total_amount,
+                    ),
+                    else_=0.0,
+                )
+            ),
+            0.0,
+        ).label(f"day_{offset}")
+        for offset, (_, start_at, end_at) in enumerate(day_ranges)
+    ]
+
+    row = (
+        db.query(*daily_totals)
+        .filter(
+            Sale.organization_id == organization_id,
+            Sale.sale_date >= first_start,
+            Sale.sale_date < final_end,
+        )
+        .one()
+    )
+
+    return [
+        {
+            "date": local_day.strftime("%b %d"),
+            "amount": float(row[offset] or 0.0),
+        }
+        for offset, (local_day, _, _) in enumerate(day_ranges)
+    ]
+
+
 def dashboard_overview(
     db: Session,
     organization_id: int,
@@ -31,14 +138,15 @@ def dashboard_overview(
         organization_id=organization_id,
     )
 
-    health = calculate_inventory_health_score(
+    low_stock = get_low_stock_products(
         db=db,
         organization_id=organization_id,
     )
 
-    low_stock = get_low_stock_products(
+    health = calculate_inventory_health_score(
         db=db,
         organization_id=organization_id,
+        low_stock_products=low_stock,
     )
 
     notifications = unread_count(
@@ -46,84 +154,77 @@ def dashboard_overview(
         organization_id=organization_id,
     )
 
-    draft_pos = (
-        db.query(func.count(PurchaseOrder.id))
-        .filter(
-            PurchaseOrder.organization_id == organization_id,
-            PurchaseOrder.status == "DRAFT",
+    po_counts = (
+        db.query(
+            func.coalesce(
+                func.sum(case((PurchaseOrder.status == "DRAFT", 1), else_=0)),
+                0,
+            ).label("draft"),
+            func.coalesce(
+                func.sum(case((PurchaseOrder.status == "PENDING_APPROVAL", 1), else_=0)),
+                0,
+            ).label("pending_approval"),
+            func.coalesce(
+                func.sum(case((PurchaseOrder.status == "SENT", 1), else_=0)),
+                0,
+            ).label("sent"),
         )
-        .scalar()
+        .filter(PurchaseOrder.organization_id == organization_id)
+        .one()
+    )
+    draft_pos = int(po_counts.draft or 0)
+    pending_pos = int(po_counts.pending_approval or 0)
+    sent_pos = int(po_counts.sent or 0)
+
+    today = get_ist_today()
+    today_start, tomorrow_start = get_ist_date_bounds(today)
+    week_start = get_ist_date_bounds(today - timedelta(days=6))[0]
+    month_start = get_ist_month_bounds(today)[0]
+    now_utc = datetime.now(UTC)
+
+    today_sales_filter = (
+        (Sale.sale_date >= today_start)
+        & (Sale.sale_date < tomorrow_start)
+        & (Sale.sale_date < now_utc)
+    )
+    week_sales_filter = (
+        (Sale.sale_date >= week_start)
+        & (Sale.sale_date < tomorrow_start)
+        & (Sale.sale_date < now_utc)
+    )
+    month_sales_filter = (
+        (Sale.sale_date >= month_start)
+        & (Sale.sale_date < now_utc)
     )
 
-    pending_pos = (
-        db.query(func.count(PurchaseOrder.id))
-        .filter(
-            PurchaseOrder.organization_id == organization_id,
-            PurchaseOrder.status == "PENDING_APPROVAL",
+    sales_metrics = (
+        db.query(
+            func.coalesce(
+                func.sum(case((today_sales_filter, Sale.total_amount), else_=0)),
+                0,
+            ).label("sales_today"),
+            func.coalesce(
+                func.sum(case((week_sales_filter, Sale.total_amount), else_=0)),
+                0,
+            ).label("sales_week"),
+            func.coalesce(
+                func.sum(case((month_sales_filter, Sale.total_amount), else_=0)),
+                0,
+            ).label("sales_month"),
+            func.coalesce(
+                func.sum(case((today_sales_filter, 1), else_=0)),
+                0,
+            ).label("orders_today"),
+            func.coalesce(func.sum(Sale.gross_profit), 0).label("gross_profit"),
         )
-        .scalar()
+        .filter(Sale.organization_id == organization_id)
+        .one()
     )
-
-    sent_pos = (
-        db.query(func.count(PurchaseOrder.id))
-        .filter(
-            PurchaseOrder.organization_id == organization_id,
-            PurchaseOrder.status == "SENT",
-        )
-        .scalar()
-    )
-
-    now = datetime.utcnow()
-    today = now.date()
-    week_start = today - timedelta(days=6)
-    month_start = today.replace(day=1)
-
-    sales_today = (
-        db.query(func.coalesce(func.sum(Sale.total_amount), 0))
-        .filter(
-            Sale.organization_id == organization_id,
-            Sale.sale_date >= today,
-        )
-        .scalar()
-        or 0
-    )
-
-    sales_week = (
-        db.query(func.coalesce(func.sum(Sale.total_amount), 0))
-        .filter(
-            Sale.organization_id == organization_id,
-            Sale.sale_date >= week_start,
-        )
-        .scalar()
-        or 0
-    )
-
-    sales_month = (
-        db.query(func.coalesce(func.sum(Sale.total_amount), 0))
-        .filter(
-            Sale.organization_id == organization_id,
-            Sale.sale_date >= month_start,
-        )
-        .scalar()
-        or 0
-    )
-
-    orders_today = (
-        db.query(func.count(Sale.id))
-        .filter(
-            Sale.organization_id == organization_id,
-            Sale.sale_date >= today,
-        )
-        .scalar()
-        or 0
-    )
-    gross_profit = (
-        db.query(func.coalesce(func.sum(Sale.gross_profit), 0))
-        .filter(
-            Sale.organization_id == organization_id,
-        )
-        .scalar()
-    )
+    sales_today = sales_metrics.sales_today or 0
+    sales_week = sales_metrics.sales_week or 0
+    sales_month = sales_metrics.sales_month or 0
+    orders_today = int(sales_metrics.orders_today or 0)
+    gross_profit = sales_metrics.gross_profit or 0
 
     return {
         "inventory": {
@@ -309,7 +410,7 @@ def get_expiring_items(
         .all()
     )
 
-    today = date.today()
+    today = get_ist_today()
 
     result = []
 

@@ -19,8 +19,15 @@ from app.models.models import (
 from app.services.executive_dashboard_service import (
     executive_dashboard,
 )
+from app.services.analytics_service import (
+    demand_forecast as get_optimized_demand_forecast,
+)
 from app.services.dashboard_service import (
     dashboard_overview,
+    get_last_seven_days_sales_trend,
+    get_ist_today,
+    get_ist_date_bounds,
+    get_ist_month_bounds,
     get_top_selling_products,
     get_top_selling_recipes,
     get_low_stock_items,
@@ -48,19 +55,24 @@ def get_dashboard_summary(
     current_user: User = Depends(require_staff)
 ):
     org_id = current_user.organization_id
-    today_start = datetime.combine(date.today(), datetime.min.time())
-    month_start = datetime.combine(date.today().replace(day=1), datetime.min.time())
+    today = get_ist_today()
+    today_start, tomorrow_start = get_ist_date_bounds(today)
+    month_start = get_ist_month_bounds(today)[0]
+    now_utc = datetime.now(UTC)
 
     # 1. Revenue Today
     revenue_today = db.query(func.coalesce(func.sum(Sale.total_amount), 0.0)).filter(
         Sale.organization_id == org_id,
-        Sale.sale_date >= today_start
+        Sale.sale_date >= today_start,
+        Sale.sale_date < tomorrow_start,
+        Sale.sale_date < now_utc,
     ).scalar()
 
     # 2. Revenue This Month
     revenue_month = db.query(func.coalesce(func.sum(Sale.total_amount), 0.0)).filter(
         Sale.organization_id == org_id,
-        Sale.sale_date >= month_start
+        Sale.sale_date >= month_start,
+        Sale.sale_date < now_utc,
     ).scalar()
 
     # Use the same batch-aware valuation and low-stock rules as analytics.
@@ -69,7 +81,7 @@ def get_dashboard_summary(
 
     # 5. Expiring Products (Expiring in <= 30 days, or already expired)
         # 5. Expiring Products (Expiring in <= 30 days, or already expired)
-    today = date.today()
+    today = get_ist_today()
     in_30_days = today + timedelta(days=30)
 
     expiring_count = (
@@ -95,23 +107,8 @@ def get_dashboard_summary(
     top_recipes = [{"recipe_name": item[0], "quantity_sold": int(item[1])} for item in top_selling]
 
     # 7. Sales/Revenue Trend (Last 7 days)
-    # Daily total sales
-    sales_trend_data = []
-    for i in range(6, -1, -1):
-        day_date = date.today() - timedelta(days=i)
-        day_start = datetime.combine(day_date, datetime.min.time())
-        day_end = datetime.combine(day_date, datetime.max.time())
-        
-        day_total = db.query(func.coalesce(func.sum(Sale.total_amount), 0.0)).filter(
-            Sale.organization_id == org_id,
-            Sale.sale_date >= day_start,
-            Sale.sale_date <= day_end
-        ).scalar()
-        
-        sales_trend_data.append({
-            "date": day_date.strftime("%b %d"),
-            "amount": float(day_total)
-        })
+    # Fetch all daily totals in one grouped query instead of seven round trips.
+    sales_trend_data = get_last_seven_days_sales_trend(db, org_id)
 
     # 8. Inventory Consumption (Last 30 days stock out transactions)
     thirty_days_ago = datetime.now(UTC) - timedelta(days=30)
@@ -324,7 +321,7 @@ def get_inventory_summary(
 ):
     org_id = current_user.organization_id
 
-    today = date.today()
+    today = get_ist_today()
     in_7_days = today + timedelta(days=7)
     in_30_days = today + timedelta(days=30)
 
@@ -519,85 +516,38 @@ def demand_forecast(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_staff),
 ):
-    org_id = current_user.organization_id
-
-    products = (
-        db.query(Product)
-        .filter(Product.organization_id == org_id)
-        .all()
+    forecast = get_optimized_demand_forecast(
+        db=db,
+        organization_id=current_user.organization_id,
     )
 
-    forecast = []
-    thirty_days_ago = datetime.now(UTC) - timedelta(days=30)
-
-    for product in products:
-
-        consumption = (
-            db.query(
-                func.coalesce(
-                    func.sum(
-                        SaleItem.quantity *
-                        RecipeIngredient.quantity_required
-                    ),
-                    0,
-                )
-            )
-        
-            .join(
-                Sale,
-                Sale.id == SaleItem.sale_id,
-            )
-            .join(
-                RecipeIngredient,
-                RecipeIngredient.recipe_id == SaleItem.recipe_id,
-            )
-            .filter(
-                RecipeIngredient.product_id == product.id,
-                Sale.sale_date >= thirty_days_ago,
-            )
-            .scalar()
-        )
-
-        avg_daily_usage = (
-            consumption / 30
-            if consumption
-            else 0
-        )
-        forecast_7 = round(avg_daily_usage * 7, 2)
-        forecast_15 = round(avg_daily_usage * 15, 2)
-        forecast_30 = round(avg_daily_usage * 30, 2)
-
-        if avg_daily_usage > 0:
-            days_remaining = round(
-                product.current_stock / avg_daily_usage,
-                1,
-            )
-        else:
-            days_remaining = None
-        forecast.append(
-            {
-                "product_id": product.id,
-                "product_name": product.name,
-                "current_stock": float(product.current_stock),
-                "avg_daily_usage": round(avg_daily_usage, 2),
-                "forecast_7_days": forecast_7,
-                "forecast_15_days": forecast_15,
-                "forecast_30_days": forecast_30,
-                "days_remaining": days_remaining,
-            }
-        )
-    forecast.sort(
-        key=lambda x: (
-            x["days_remaining"]
-            if x["days_remaining"] is not None
+    # Preserve the existing dashboard response contract while reusing the
+    # organization-scoped, grouped forecast calculation.
+    products = [
+        {
+            "product_id": item["product_id"],
+            "product_name": item["product_name"],
+            "current_stock": item["current_stock"],
+            "avg_daily_usage": item["avg_daily_usage"],
+            "forecast_7_days": item["forecast_7_days"],
+            "forecast_15_days": item["forecast_15_days"],
+            "forecast_30_days": item["forecast_30_days"],
+            "days_remaining": item["days_remaining"],
+        }
+        for item in forecast
+    ]
+    products.sort(
+        key=lambda item: (
+            item["days_remaining"]
+            if item["days_remaining"] is not None
             else 999999
         )
     )
 
     return {
         "forecast_days": 30,
-        "count": len(forecast),
-        "products": forecast,
+        "count": len(products),
+        "products": products,
     }
 
 @router.get("/profit-summary", response_model=dict)
@@ -607,84 +557,42 @@ def get_profit_summary(
 ):
     org_id = current_user.organization_id
 
-    today = date.today()
-    today_start = datetime.combine(today, datetime.min.time())
-    month_start = datetime.combine(
-        today.replace(day=1),
-        datetime.min.time(),
-    )
+    today = get_ist_today()
+    today_start, tomorrow_start = get_ist_date_bounds(today)
+    month_start = get_ist_month_bounds(today)[0]
+    now_utc = datetime.now(UTC)
 
-    # Today's Revenue
-    revenue_today = (
+    # Aggregate revenue, COGS, and profit together for each IST period.
+    today_totals = (
         db.query(
-            func.coalesce(func.sum(Sale.total_amount), 0.0)
+            func.coalesce(func.sum(Sale.total_amount), 0.0),
+            func.coalesce(func.sum(Sale.cost_of_goods_sold), 0.0),
+            func.coalesce(func.sum(Sale.gross_profit), 0.0),
         )
         .filter(
             Sale.organization_id == org_id,
             Sale.sale_date >= today_start,
+            Sale.sale_date < tomorrow_start,
+            Sale.sale_date < now_utc,
         )
-        .scalar()
+        .one()
     )
-
-    # Today's COGS
-    cogs_today = (
+    month_totals = (
         db.query(
-            func.coalesce(func.sum(Sale.cost_of_goods_sold), 0.0)
-        )
-        .filter(
-            Sale.organization_id == org_id,
-            Sale.sale_date >= today_start,
-        )
-        .scalar()
-    )
-
-    # Today's Profit
-    profit_today = (
-        db.query(
-            func.coalesce(func.sum(Sale.gross_profit), 0.0)
-        )
-        .filter(
-            Sale.organization_id == org_id,
-            Sale.sale_date >= today_start,
-        )
-        .scalar()
-    )
-
-    # Monthly Revenue
-    revenue_month = (
-        db.query(
-            func.coalesce(func.sum(Sale.total_amount), 0.0)
+            func.coalesce(func.sum(Sale.total_amount), 0.0),
+            func.coalesce(func.sum(Sale.cost_of_goods_sold), 0.0),
+            func.coalesce(func.sum(Sale.gross_profit), 0.0),
         )
         .filter(
             Sale.organization_id == org_id,
             Sale.sale_date >= month_start,
+            Sale.sale_date < now_utc,
         )
-        .scalar()
+        .one()
     )
 
-    # Monthly COGS
-    cogs_month = (
-        db.query(
-            func.coalesce(func.sum(Sale.cost_of_goods_sold), 0.0)
-        )
-        .filter(
-            Sale.organization_id == org_id,
-            Sale.sale_date >= month_start,
-        )
-        .scalar()
-    )
-
-    # Monthly Profit
-    profit_month = (
-        db.query(
-            func.coalesce(func.sum(Sale.gross_profit), 0.0)
-        )
-        .filter(
-            Sale.organization_id == org_id,
-            Sale.sale_date >= month_start,
-        )
-        .scalar()
-    )
+    revenue_today, cogs_today, profit_today = today_totals
+    revenue_month, cogs_month, profit_month = month_totals
 
     today_margin = (
         (profit_today / revenue_today) * 100
@@ -730,42 +638,28 @@ def executive_summary(
 ):
     org_id = current_user.organization_id
 
-    # Revenue
-    revenue = (
-        db.query(func.coalesce(func.sum(Sale.total_amount), 0.0))
+    # Fetch all-time sales KPIs in one organization-scoped aggregate.
+    sales_totals = (
+        db.query(
+            func.coalesce(func.sum(Sale.total_amount), 0.0),
+            func.count(Sale.id),
+            func.coalesce(func.sum(Sale.gross_profit), 0.0),
+            func.coalesce(func.sum(Sale.cost_of_goods_sold), 0.0),
+        )
         .filter(Sale.organization_id == org_id)
-        .scalar()
+        .one()
     )
-
-    # Total Orders
-    total_orders = (
-        db.query(func.count(Sale.id))
-        .filter(Sale.organization_id == org_id)
-        .scalar()
-    )
+    revenue, total_orders, profit, food_cost = sales_totals
 
     average_order_value = (
         round(revenue / total_orders, 2)
         if total_orders > 0
         else 0
     )
-
-    # Profit
-    profit = (
-        db.query(func.coalesce(func.sum(Sale.gross_profit), 0.0))
-        .filter(Sale.organization_id == org_id)
-        .scalar()
-    )
     gross_margin_percentage = (
         round((profit / revenue) * 100, 2)
         if revenue > 0
         else 0
-    )
-    # Total Cost of Goods Sold
-    food_cost = (
-        db.query(func.coalesce(func.sum(Sale.cost_of_goods_sold), 0.0))
-        .filter(Sale.organization_id == org_id)
-        .scalar()
     )
     food_cost_percentage = (
         round((food_cost / revenue) * 100, 2)
@@ -777,7 +671,8 @@ def executive_summary(
     inventory_value = calculate_inventory_value(db, org_id)["inventory_value"]
     
     # Today's Waste Cost
-    today = datetime.utcnow().date()
+    today = get_ist_today()
+    waste_start, waste_end = get_ist_date_bounds(today)
 
     waste_today = (
         db.query(
@@ -785,7 +680,8 @@ def executive_summary(
         )
         .filter(
             WastageLog.organization_id == org_id,
-            func.date(WastageLog.created_at) == today,
+            WastageLog.created_at >= waste_start,
+            WastageLog.created_at < waste_end,
         )
         .scalar()
     )
@@ -907,6 +803,7 @@ def get_sales_trend(
         db=db,
         organization_id=current_user.organization_id,
         days=days,
+        calendar_day=True,
     )
 
 @router.get("/low-stock")
@@ -929,6 +826,83 @@ def expiring_items(
         organization_id=current_user.organization_id,
     )
     
+@router.get("/recent-activity", response_model=list)
+def recent_activity(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_staff),
+):
+    org_id = current_user.organization_id
+
+    sales = (
+        db.query(Sale)
+        .filter(Sale.organization_id == org_id)
+        .order_by(Sale.sale_date.desc())
+        .limit(5)
+        .all()
+    )
+    purchase_orders = (
+        db.query(PurchaseOrder)
+        .filter(PurchaseOrder.organization_id == org_id)
+        .order_by(PurchaseOrder.created_at.desc())
+        .limit(5)
+        .all()
+    )
+    transactions = (
+        db.query(
+            InventoryTransaction.transaction_type,
+            InventoryTransaction.created_at,
+            InventoryTransaction.quantity,
+            Product.name,
+        )
+        .join(Product, Product.id == InventoryTransaction.product_id)
+        .filter(
+            InventoryTransaction.organization_id == org_id,
+            Product.organization_id == org_id,
+        )
+        .order_by(InventoryTransaction.created_at.desc())
+        .limit(5)
+        .all()
+    )
+
+    activities = []
+    for sale in sales:
+        activities.append({
+            "type": "sale",
+            "time": sale.sale_date.isoformat(),
+            "title": "Sale Recorded",
+            "subtitle": f"Invoice #{sale.id}",
+            "amount": float(sale.total_amount),
+        })
+
+    for purchase_order in purchase_orders:
+        activities.append({
+            "type": "purchase",
+            "time": purchase_order.created_at.isoformat(),
+            "title": "Purchase Order",
+            "subtitle": purchase_order.po_number,
+            "amount": float(purchase_order.total_amount),
+        })
+
+    for transaction_type, created_at, quantity, product_name in transactions:
+        transaction_title = (
+            "Stock Received"
+            if transaction_type == "STOCK_IN"
+            else "Stock Used"
+            if transaction_type == "STOCK_OUT"
+            else transaction_type.replace("_", " ").title()
+        )
+        activities.append({
+            "type": "inventory",
+            "time": created_at.isoformat(),
+            "title": transaction_title,
+            "subtitle": product_name,
+            "quantity": float(quantity or 0),
+        })
+
+    activities.sort(key=lambda item: item["time"], reverse=True)
+    return activities[:10]
+
+
 @router.get("/top-selling-recipes")
 def top_selling_recipes(
     db: Session = Depends(get_db),
