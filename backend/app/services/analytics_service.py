@@ -30,6 +30,19 @@ from app.models.models import (
     InventoryTransaction,
 )
 
+def _measure_inventory_health_phase(phase: str, operation):
+    """Log one inventory-health sub-phase without business data."""
+    started = perf_counter()
+    try:
+        return operation()
+    finally:
+        logger.info(
+            "INVENTORY_HEALTH_PHASE phase=%s elapsed_ms=%.2f",
+            phase,
+            (perf_counter() - started) * 1000,
+        )
+
+
 def calculate_inventory_value(
     db: Session,
     organization_id: int,
@@ -176,20 +189,29 @@ def calculate_inventory_health_score(
         )
     )
 
-    expiring = get_expiring_batches(
-        db=db,
-        organization_id=organization_id,
-        days=7,
+    expiring = _measure_inventory_health_phase(
+        "expiring_batches",
+        lambda: get_expiring_batches(
+            db=db,
+            organization_id=organization_id,
+            days=7,
+        ),
     )
 
-    dead_stock = get_dead_stock(
-        db=db,
-        organization_id=organization_id,
+    dead_stock = _measure_inventory_health_phase(
+        "dead_stock",
+        lambda: get_dead_stock(
+            db=db,
+            organization_id=organization_id,
+        ),
     )
 
-    health = inventory_health(
-        db=db,
-        organization_id=organization_id,
+    health = _measure_inventory_health_phase(
+        "inventory_health",
+        lambda: inventory_health(
+            db=db,
+            organization_id=organization_id,
+        ),
     )
 
     health_products = health.get("products", [])
@@ -243,47 +265,50 @@ def get_dead_stock(
 ):
     cutoff = date.today()
 
-    batches = (
+    batch_query = (
         db.query(Batch)
         .filter(
             Batch.organization_id == organization_id,
             Batch.remaining_quantity > 0,
         )
         .options(joinedload(Batch.product))
-        .all()
+    )
+    batches = _measure_inventory_health_phase(
+        "dead_stock_query_fetch",
+        batch_query.all,
     )
 
-    results = []
+    def build_dead_stock_results():
+        results = []
+        for batch in batches:
+            if not batch.received_at:
+                continue
+            age = (cutoff - batch.received_at.date()).days
+            if age >= days:
+                results.append(
+                    {
+                        "product": batch.product.name,
+                        "batch_number": batch.batch_number,
+                        "remaining_quantity": batch.remaining_quantity,
+                        "purchase_price": batch.purchase_price,
+                        "inventory_value": round(
+                            batch.remaining_quantity * batch.purchase_price,
+                            2,
+                        ),
+                        "days_in_stock": age,
+                        "expiry_date": batch.expiry_date,
+                    }
+                )
+        results.sort(
+            key=lambda x: x["inventory_value"],
+            reverse=True,
+        )
+        return results
 
-    for batch in batches:
-
-        if not batch.received_at:
-            continue
-
-        age = (cutoff - batch.received_at.date()).days
-
-        if age >= days:
-            results.append(
-                {
-                    "product": batch.product.name,
-                    "batch_number": batch.batch_number,
-                    "remaining_quantity": batch.remaining_quantity,
-                    "purchase_price": batch.purchase_price,
-                    "inventory_value": round(
-                        batch.remaining_quantity * batch.purchase_price,
-                        2,
-                    ),
-                    "days_in_stock": age,
-                    "expiry_date": batch.expiry_date,
-                }
-            )
-
-    results.sort(
-        key=lambda x: x["inventory_value"],
-        reverse=True,
+    return _measure_inventory_health_phase(
+        "dead_stock_processing",
+        build_dead_stock_results,
     )
-
-    return results
 
 def get_inventory_aging(
     db: Session,
@@ -384,7 +409,7 @@ def get_expiring_batches(
     today = date.today()
     limit = today + timedelta(days=days)
 
-    batches = (
+    batch_query = (
         db.query(Batch)
         .join(Product, Product.id == Batch.product_id)
         .filter(
@@ -397,27 +422,35 @@ def get_expiring_batches(
         )
         .options(contains_eager(Batch.product))
         .order_by(Batch.expiry_date.asc())
-        .all()
+    )
+    batches = _measure_inventory_health_phase(
+        "expiring_query_fetch",
+        batch_query.all,
     )
 
-    results = []
+    def build_expiring_results():
+        results = []
+        for batch in batches:
+            results.append(
+                {
+                    "batch_id": batch.id,
+                    "batch_number": batch.batch_number,
+                    "product_id": batch.product.id,
+                    "product_name": batch.product.name,
+                    "expiry_date": batch.expiry_date,
+                    "days_remaining": (
+                        batch.expiry_date - today
+                    ).days,
+                    "remaining_quantity": batch.remaining_quantity,
+                    "unit": batch.product.unit,
+                }
+            )
+        return results
 
-    for batch in batches:
-        results.append(
-            {
-                "batch_id": batch.id,
-                "batch_number": batch.batch_number,
-                "product_id": batch.product.id,
-                "product_name": batch.product.name,
-                "expiry_date": batch.expiry_date,
-                "days_remaining": (
-                    batch.expiry_date - today
-                ).days,
-                "remaining_quantity": batch.remaining_quantity,
-                "unit": batch.product.unit,
-            }
-        )
-    return results
+    return _measure_inventory_health_phase(
+        "expiring_result_build",
+        build_expiring_results,
+    )
 
 def _get_forecast_products(db: Session, organization_id: int):
     return (
@@ -470,14 +503,18 @@ def _build_demand_forecast(
     products: list[Product],
 ):
     start_date = datetime.now(UTC) - timedelta(days=30)
-    consumption_by_product = _get_product_consumption_totals(
-        db=db,
-        organization_id=organization_id,
-        start_date=start_date,
+    consumption_by_product = _measure_inventory_health_phase(
+        "consumption_aggregation",
+        lambda: _get_product_consumption_totals(
+            db=db,
+            organization_id=organization_id,
+            start_date=start_date,
+        ),
     )
 
-    forecast = []
-    for product in products:
+    def build_forecast():
+        forecast = []
+        for product in products:
         total_used = consumption_by_product.get(product.id, 0) or 0
         avg_daily_usage = round(float(total_used) / 30, 2)
 
@@ -503,23 +540,28 @@ def _build_demand_forecast(
             days_remaining = None
             recommended_order = 0
 
-        forecast.append(
-            {
-                "product_id": product.id,
-                "product_name": product.name,
-                "current_stock": float(product.current_stock),
-                "avg_daily_usage": avg_daily_usage,
-                "forecast_7_days": round(avg_daily_usage * 7, 2),
-                "forecast_15_days": round(avg_daily_usage * 15, 2),
-                "forecast_30_days": round(avg_daily_usage * 30, 2),
-                "days_remaining": days_remaining,
-                "recommended_order": recommended_order,
-                "lead_time_days": product.lead_time_days,
-                "unit": product.unit,
-            }
-        )
+            forecast.append(
+                {
+                    "product_id": product.id,
+                    "product_name": product.name,
+                    "current_stock": float(product.current_stock),
+                    "avg_daily_usage": avg_daily_usage,
+                    "forecast_7_days": round(avg_daily_usage * 7, 2),
+                    "forecast_15_days": round(avg_daily_usage * 15, 2),
+                    "forecast_30_days": round(avg_daily_usage * 30, 2),
+                    "days_remaining": days_remaining,
+                    "recommended_order": recommended_order,
+                    "lead_time_days": product.lead_time_days,
+                    "unit": product.unit,
+                }
+            )
 
-    return forecast
+        return forecast
+
+    return _measure_inventory_health_phase(
+        "forecast_calculation",
+        build_forecast,
+    )
 
 
 def demand_forecast(
@@ -534,67 +576,76 @@ def inventory_health(
     db: Session,
     organization_id: int,
 ):
-    products = _get_forecast_products(db, organization_id)
+    products = _measure_inventory_health_phase(
+        "forecast_products_fetch",
+        lambda: _get_forecast_products(db, organization_id),
+    )
     forecast = _build_demand_forecast(db, organization_id, products)
-    products_by_id = {product.id: product for product in products}
 
-    results = []
-    for item in forecast:
-        product = products_by_id.get(item["product_id"])
-        lead_time = product.lead_time_days if product else 3
-        safety_days = 3
+    def classify_products():
+        products_by_id = {product.id: product for product in products}
+        results = []
+        for item in forecast:
+            product = products_by_id.get(item["product_id"])
+            lead_time = product.lead_time_days if product else 3
+            safety_days = 3
+            reorder_trigger = lead_time + safety_days
+            warning_trigger = reorder_trigger * 2
 
-        reorder_trigger = lead_time + safety_days
-        warning_trigger = reorder_trigger * 2
+            # Physical stock thresholds must take precedence over demand history.
+            # Otherwise a product with zero recent sales can be labelled
+            # "NO CONSUMPTION" and excluded from the health score even when it is
+            # critically low or completely out of stock.
+            current_stock = float(item["current_stock"] or 0)
+            reorder_level = float(product.reorder_level or 0) if product else 0
 
-        # Physical stock thresholds must take precedence over demand history.
-        # Otherwise a product with zero recent sales can be labelled
-        # "NO CONSUMPTION" and excluded from the health score even when it is
-        # critically low or completely out of stock.
-        current_stock = float(item["current_stock"] or 0)
-        reorder_level = float(product.reorder_level or 0) if product else 0
+            if current_stock <= 0:
+                status = "REORDER NOW"
+            elif reorder_level > 0 and current_stock <= reorder_level:
+                status = "REORDER NOW"
+            elif item["days_remaining"] is None:
+                status = "NO CONSUMPTION"
+            elif item["days_remaining"] <= reorder_trigger:
+                status = "REORDER NOW"
+            elif item["days_remaining"] <= warning_trigger:
+                status = "LOW STOCK"
+            else:
+                status = "OK"
 
-        if current_stock <= 0:
-            status = "REORDER NOW"
-        elif reorder_level > 0 and current_stock <= reorder_level:
-            status = "REORDER NOW"
-        elif item["days_remaining"] is None:
-            status = "NO CONSUMPTION"
-        elif item["days_remaining"] <= reorder_trigger:
-            status = "REORDER NOW"
-        elif item["days_remaining"] <= warning_trigger:
-            status = "LOW STOCK"
-        else:
-            status = "OK"
+            results.append(
+                {
+                    "product_id": item["product_id"],
+                    "product_name": item["product_name"],
+                    "current_stock": item["current_stock"],
+                    "avg_daily_usage": item["avg_daily_usage"],
+                    "days_remaining": item["days_remaining"],
+                    "status": status,
+                }
+            )
+        return results
 
-        results.append(
-            {
-                "product_id": item["product_id"],
-                "product_name": item["product_name"],
-                "current_stock": item["current_stock"],
-                "avg_daily_usage": item["avg_daily_usage"],
-                "days_remaining": item["days_remaining"],
-                "status": status,
-            }
-        )
+    results = _measure_inventory_health_phase(
+        "status_classification",
+        classify_products,
+    )
 
-    health_candidates = [
-        item
-        for item in results
-        if item["status"] != "NO CONSUMPTION"
-    ]
+    def calculate_score():
+        health_candidates = [
+            item
+            for item in results
+            if item["status"] != "NO CONSUMPTION"
+        ]
+        if health_candidates:
+            healthy_count = sum(
+                1 for item in health_candidates if item["status"] == "OK"
+            )
+            return round((healthy_count / len(health_candidates)) * 100)
+        return 100
 
-    if health_candidates:
-        healthy_count = sum(
-            1
-            for item in health_candidates
-            if item["status"] == "OK"
-        )
-        health_score = round(
-            (healthy_count / len(health_candidates)) * 100
-        )
-    else:
-        health_score = 100
+    health_score = _measure_inventory_health_phase(
+        "health_score_calculation",
+        calculate_score,
+    )
 
     return {
         "health_score": health_score,
