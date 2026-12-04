@@ -273,9 +273,19 @@ def get_dead_stock(
         )
         .options(joinedload(Batch.product))
     )
+    # Split SQL execution from row fetching / ORM hydration. Keep the
+    # original ORM query, tenant predicate, eager-load option, and result
+    # shape; this is instrumentation only.
+    dead_stock_execute_started = perf_counter()
+    dead_stock_result = db.execute(batch_query.statement)
+    logger.info(
+        "INVENTORY_HEALTH_PHASE phase=dead_stock_query_execute elapsed_ms=%.2f",
+        (perf_counter() - dead_stock_execute_started) * 1000,
+    )
+
     batches = _measure_inventory_health_phase(
-        "dead_stock_query_fetch",
-        batch_query.all,
+        "dead_stock_result_fetch",
+        lambda: dead_stock_result.unique().scalars().all(),
     )
 
     def build_dead_stock_results():
