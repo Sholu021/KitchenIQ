@@ -240,6 +240,7 @@ def dashboard_overview(
             "this_month": round(sales_month, 2),
             "orders_today": orders_today,
             "gross_profit": round(gross_profit, 2),
+            "gross_profit_scope": "all_time",
         },
         "stock": {
             "low_stock": len(low_stock),
