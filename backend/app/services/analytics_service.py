@@ -16,11 +16,17 @@ def calculate_inventory_value(
     db: Session,
     organization_id: int,
 ):
+    # Inventory valuation only consumes these Product fields.
+    # Project them directly instead of hydrating full ORM Product entities.
+    # Keep the organization predicate unchanged for tenant isolation.
     products = (
-        db.query(Product)
-        .filter(
-            Product.organization_id == organization_id,
+        db.query(
+            Product.id,
+            Product.current_stock,
+            Product.cost_price,
+            Product.is_finished_product,
         )
+        .filter(Product.organization_id == organization_id)
         .all()
     )
 
@@ -176,6 +182,10 @@ def get_dead_stock(
         .filter(
             Batch.organization_id == organization_id,
             Batch.remaining_quantity > 0,
+            # Push the existing calendar-day cutoff into SQL while retaining
+            # the Python-side age check and the same connection-timezone date
+            # semantics.
+            func.date(Batch.received_at) <= cutoff - timedelta(days=days),
         )
         .options(joinedload(Batch.product))
         .all()
