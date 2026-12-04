@@ -34,6 +34,7 @@ import {
   getTopSellingRecipes,
   getLowStockItems,
   getExpiringItems,
+  getExpiredItems,
   getAIInsights,
 } from "@/lib/dashboard";
 
@@ -131,6 +132,11 @@ export default function DashboardPage() {
   const { data: expiringItemsData = [] } = useQuery({
     queryKey: ["expiring-items"],
     queryFn: getExpiringItems,
+  });
+
+  const { data: expiredItemsData = [] } = useQuery({
+    queryKey: ["expired-items"],
+    queryFn: getExpiredItems,
   });
 
   const { data: overview } = useQuery({
@@ -445,6 +451,23 @@ export default function DashboardPage() {
             {expiringSoonCount > 0
               ? `${expiringSoonCount} item${expiringSoonCount > 1 ? "s" : ""} need attention`
               : "No items expiring soon"}
+          </span>
+        </div>
+
+        {/* Expired Stock */}
+        <div className="bg-white border border-slate-200/85 rounded-2xl p-4 shadow-sm flex flex-col justify-between hover:shadow-md transition-all duration-200">
+          <div>
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Expired Stock</span>
+            <span className="text-2xl font-extrabold text-slate-900 block mt-2 font-mono">
+              {expiredItemsData.length}
+            </span>
+          </div>
+          <span className={`text-[10px] font-bold rounded px-1.5 py-0.5 mt-4 self-start ${
+            expiredItemsData.length > 0
+              ? "text-rose-600 bg-rose-50 border border-rose-100"
+              : "text-emerald-600 bg-emerald-50 border border-emerald-100"
+          }`}>
+            {expiredItemsData.length > 0 ? "Remove from usable stock" : "No expired stock"}
           </span>
         </div>
 
