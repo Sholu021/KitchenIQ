@@ -20,8 +20,10 @@ export async function getProfitSummary() {
   return response.data;
 }
 
-export const getSalesTrend = async () => {
-  const response = await apiClient.get("/dashboard/sales-trend");
+export const getSalesTrend = async (days: number = 30) => {
+  const response = await apiClient.get("/dashboard/sales-trend", {
+    params: { days },
+  });
   return response.data;
 };
 

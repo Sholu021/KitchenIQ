@@ -1,6 +1,8 @@
 from sqlalchemy.orm import Session
 from datetime import date, timedelta, datetime, UTC
+from zoneinfo import ZoneInfo
 from sqlalchemy import func
+from sqlalchemy.orm import contains_eager, joinedload
 
 from app.models.models import (
     Product,
@@ -15,11 +17,17 @@ def calculate_inventory_value(
     db: Session,
     organization_id: int,
 ):
+    # Inventory valuation only consumes these Product fields.
+    # Project them directly instead of hydrating full ORM Product entities.
+    # Keep the organization predicate unchanged for tenant isolation.
     products = (
-        db.query(Product)
-        .filter(
-            Product.organization_id == organization_id,
+        db.query(
+            Product.id,
+            Product.current_stock,
+            Product.cost_price,
+            Product.is_finished_product,
         )
+        .filter(Product.organization_id == organization_id)
         .all()
     )
 
@@ -92,10 +100,15 @@ def calculate_inventory_value(
 def calculate_inventory_health_score(
     db: Session,
     organization_id: int,
+    low_stock_products: list | None = None,
 ):
-    low_stock = get_low_stock_products(
-        db=db,
-        organization_id=organization_id,
+    low_stock = (
+        low_stock_products
+        if low_stock_products is not None
+        else get_low_stock_products(
+            db=db,
+            organization_id=organization_id,
+        )
     )
 
     expiring = get_expiring_batches(
@@ -170,7 +183,12 @@ def get_dead_stock(
         .filter(
             Batch.organization_id == organization_id,
             Batch.remaining_quantity > 0,
+            # Push the existing calendar-day cutoff into SQL while retaining
+            # the Python-side age check and the same connection-timezone date
+            # semantics.
+            func.date(Batch.received_at) <= cutoff - timedelta(days=days),
         )
+        .options(joinedload(Batch.product))
         .all()
     )
 
@@ -302,7 +320,8 @@ def get_expiring_batches(
     organization_id: int,
     days: int = 7,
 ):
-    today = date.today()
+    # Use the same India business calendar as dashboard date filters.
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
     limit = today + timedelta(days=days)
 
     batches = (
@@ -316,6 +335,7 @@ def get_expiring_batches(
             Batch.expiry_date <= limit,
             Product.is_finished_product == False,
         )
+        .options(contains_eager(Batch.product))
         .order_by(Batch.expiry_date.asc())
         .all()
     )
@@ -339,13 +359,8 @@ def get_expiring_batches(
         )
     return results
 
-def demand_forecast(
-    db: Session,
-    organization_id: int,
-):
-    start_date = datetime.now(UTC) - timedelta(days=30)
-
-    products = (
+def _get_forecast_products(db: Session, organization_id: int):
+    return (
         db.query(Product)
         .filter(
             Product.organization_id == organization_id,
@@ -355,37 +370,56 @@ def demand_forecast(
         .all()
     )
 
-    forecast = []
 
-    for product in products:
-
-        total_used = (
-           db.query(
-               func.coalesce(
-                   func.sum(
-                       SaleItem.quantity *
-                       RecipeIngredient.quantity_required
-                    ),
-                    0,
-                )
-            )
-            .join(
-                Sale,
-                Sale.id == SaleItem.sale_id,
-            )
-            .join(
-                RecipeIngredient,
-                RecipeIngredient.recipe_id == SaleItem.recipe_id,
-            )
-            .filter(
-                Sale.organization_id == organization_id,
-                RecipeIngredient.product_id == product.id,
-                Sale.sale_date >= start_date,
-            )
-            .scalar()
+def _get_product_consumption_totals(
+    db: Session,
+    organization_id: int,
+    start_date: datetime,
+):
+    rows = (
+        db.query(
+            RecipeIngredient.product_id,
+            func.coalesce(
+                func.sum(
+                    SaleItem.quantity * RecipeIngredient.quantity_required
+                ),
+                0,
+            ),
         )
+        .join(
+            SaleItem,
+            SaleItem.recipe_id == RecipeIngredient.recipe_id,
+        )
+        .join(
+            Sale,
+            Sale.id == SaleItem.sale_id,
+        )
+        .filter(
+            Sale.organization_id == organization_id,
+            Sale.sale_date >= start_date,
+        )
+        .group_by(RecipeIngredient.product_id)
+        .all()
+    )
+    return {product_id: total_used for product_id, total_used in rows}
 
-        avg_daily_usage = round(total_used / 30, 2)
+
+def _build_demand_forecast(
+    db: Session,
+    organization_id: int,
+    products: list[Product],
+):
+    start_date = datetime.now(UTC) - timedelta(days=30)
+    consumption_by_product = _get_product_consumption_totals(
+        db=db,
+        organization_id=organization_id,
+        start_date=start_date,
+    )
+
+    forecast = []
+    for product in products:
+        total_used = consumption_by_product.get(product.id, 0) or 0
+        avg_daily_usage = round(float(total_used) / 30, 2)
 
         if avg_daily_usage > 0:
             days_remaining = round(
@@ -400,12 +434,7 @@ def demand_forecast(
                 avg_daily_usage *
                 (lead_time + safety_stock)
             )
-
-            target_stock = max(
-                target_stock,
-                product.reorder_level,
-            )
-
+            target_stock = max(target_stock, product.reorder_level)
             recommended_order = max(
                 0,
                 round(target_stock - product.current_stock, 2),
@@ -432,28 +461,26 @@ def demand_forecast(
 
     return forecast
 
+
+def demand_forecast(
+    db: Session,
+    organization_id: int,
+):
+    products = _get_forecast_products(db, organization_id)
+    return _build_demand_forecast(db, organization_id, products)
+
+
 def inventory_health(
     db: Session,
     organization_id: int,
 ):
-    forecast = demand_forecast(
-        db=db,
-        organization_id=organization_id,
-    )
+    products = _get_forecast_products(db, organization_id)
+    forecast = _build_demand_forecast(db, organization_id, products)
+    products_by_id = {product.id: product for product in products}
 
     results = []
-
     for item in forecast:
-
-        product = (
-            db.query(Product)
-            .filter(
-                Product.id == item["product_id"],
-                Product.organization_id == organization_id,
-            )
-            .first()
-        )
-
+        product = products_by_id.get(item["product_id"])
         lead_time = product.lead_time_days if product else 3
         safety_days = 3
 
@@ -490,12 +517,12 @@ def inventory_health(
                 "status": status,
             }
         )
-        
+
     health_candidates = [
         item
         for item in results
         if item["status"] != "NO CONSUMPTION"
-    ] 
+    ]
 
     if health_candidates:
         healthy_count = sum(
@@ -503,7 +530,6 @@ def inventory_health(
             for item in health_candidates
             if item["status"] == "OK"
         )
-
         health_score = round(
             (healthy_count / len(health_candidates)) * 100
         )
