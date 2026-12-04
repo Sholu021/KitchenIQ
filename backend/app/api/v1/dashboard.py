@@ -338,14 +338,9 @@ def get_inventory_summary(
         organization_id=org_id,
     )["inventory_value"]
 
-    low_stock_products = (
-        db.query(func.count(Product.id))
-        .filter(
-            Product.organization_id == org_id,
-            Product.current_stock <= Product.reorder_level,
-        )
-        .scalar()
-    )
+    # Keep this KPI aligned with Dashboard Overview: raw materials only,
+    # with a configured positive reorder level and stock at/below that level.
+    low_stock_products = len(get_low_stock_products(db, org_id))
 
     out_of_stock_products = (
         db.query(func.count(Product.id))

@@ -197,3 +197,85 @@ def test_inventory_summary_uses_shared_valuation_and_raw_material_risk_scope(
     assert result["expiring_30_days"] == 1
     # Only raw-material batches expiring today through day 30 count as at risk.
     assert result["inventory_value_at_risk"] == 140.0
+
+
+def test_inventory_summary_low_stock_matches_dashboard_raw_material_rule(
+    db, monkeypatch
+):
+    today = date(2026, 12, 4)
+    monkeypatch.setattr(dashboard_api, "get_ist_today", lambda: today)
+    monkeypatch.setattr(
+        dashboard_api.BusinessHealthService,
+        "business_health",
+        staticmethod(
+            lambda db, organization_id: {"score": 90, "grade": "A"}
+        ),
+    )
+
+    organization = Organization(name="Low Stock KPI Consistency Test")
+    db.add(organization)
+    db.flush()
+
+    products = [
+        Product(
+            organization_id=organization.id,
+            name="Raw Low Stock",
+            unit="kg",
+            current_stock=4,
+            reorder_level=5,
+            cost_price=10,
+            is_finished_product=False,
+        ),
+        Product(
+            organization_id=organization.id,
+            name="Raw Out of Stock",
+            unit="kg",
+            current_stock=0,
+            reorder_level=5,
+            cost_price=10,
+            is_finished_product=False,
+        ),
+        Product(
+            organization_id=organization.id,
+            name="Finished Out of Stock",
+            unit="pcs",
+            current_stock=0,
+            reorder_level=5,
+            cost_price=20,
+            is_finished_product=True,
+        ),
+        Product(
+            organization_id=organization.id,
+            name="Raw Without Reorder Threshold",
+            unit="kg",
+            current_stock=0,
+            reorder_level=0,
+            cost_price=10,
+            is_finished_product=False,
+        ),
+        Product(
+            organization_id=organization.id,
+            name="Healthy Raw Stock",
+            unit="kg",
+            current_stock=10,
+            reorder_level=5,
+            cost_price=10,
+            is_finished_product=False,
+        ),
+    ]
+    db.add_all(products)
+    db.commit()
+
+    result = dashboard_api.get_inventory_summary(
+        db=db,
+        current_user=SimpleNamespace(organization_id=organization.id),
+    )
+    dashboard_low_stock = analytics_service.get_low_stock_products(
+        db=db,
+        organization_id=organization.id,
+    )
+
+    assert result["low_stock_products"] == 2
+    assert result["low_stock_products"] == len(dashboard_low_stock)
+    # Preserve the existing all-product out-of-stock KPI definition.
+    assert result["out_of_stock_products"] == 3
