@@ -279,3 +279,112 @@ def test_inventory_summary_low_stock_matches_dashboard_raw_material_rule(
     assert result["low_stock_products"] == len(dashboard_low_stock)
     # Preserve the existing all-product out-of-stock KPI definition.
     assert result["out_of_stock_products"] == 3
+
+
+
+def test_dashboard_expiry_lists_separate_expired_from_upcoming_batches(
+    db, monkeypatch
+):
+    from app.services import dashboard_service
+
+    today = date(2026, 12, 4)
+    monkeypatch.setattr(dashboard_service, "get_ist_today", lambda: today)
+
+    organization = Organization(name="Dashboard Expiry Classification Test")
+    other_organization = Organization(name="Other Expiry Tenant")
+    db.add_all([organization, other_organization])
+    db.flush()
+
+    raw_product = Product(
+        organization_id=organization.id,
+        name="Raw Ingredient",
+        unit="kg",
+        current_stock=20,
+        cost_price=10,
+        is_finished_product=False,
+    )
+    other_product = Product(
+        organization_id=other_organization.id,
+        name="Other Tenant Ingredient",
+        unit="kg",
+        current_stock=5,
+        cost_price=10,
+        is_finished_product=False,
+    )
+    db.add_all([raw_product, other_product])
+    db.flush()
+
+    batch_specs = [
+        ("EXPIRED", raw_product, today - timedelta(days=1), 1),
+        ("TODAY", raw_product, today, 1),
+        ("DAY-7", raw_product, today + timedelta(days=7), 1),
+        ("DAY-8", raw_product, today + timedelta(days=8), 1),
+        ("DAY-30", raw_product, today + timedelta(days=30), 1),
+        ("DAY-31", raw_product, today + timedelta(days=31), 1),
+        ("ZERO-STOCK", raw_product, today + timedelta(days=2), 0),
+        ("OTHER-TENANT", other_product, today + timedelta(days=2), 2),
+    ]
+    for batch_number, product, expiry_date, remaining_quantity in batch_specs:
+        db.add(
+            Batch(
+                organization_id=organization.id,
+                product_id=product.id,
+                batch_number=batch_number,
+                expiry_date=expiry_date,
+                quantity=max(remaining_quantity, 1),
+                remaining_quantity=remaining_quantity,
+                purchase_price=10,
+            )
+        )
+    db.commit()
+
+    expiring = dashboard_service.get_expiring_items(db, organization.id)
+    expired = dashboard_service.get_expired_items(db, organization.id)
+
+    assert [item["days_left"] for item in expiring] == [0, 7, 8, 30]
+    assert expired["count"] == 1
+    assert [item["days_left"] for item in expired["items"]] == [-1]
+    assert not any(item["days_left"] < 0 for item in expiring)
+    assert all(item["days_left"] < 0 for item in expired["items"])
+
+
+def test_expired_items_count_is_not_limited_by_preview(db, monkeypatch):
+    from app.services import dashboard_service
+
+    today = date(2026, 12, 4)
+    monkeypatch.setattr(dashboard_service, "get_ist_today", lambda: today)
+
+    organization = Organization(name="Expired Count Preview Limit Test")
+    db.add(organization)
+    db.flush()
+
+    product = Product(
+        organization_id=organization.id,
+        name="Expired Ingredient",
+        unit="kg",
+        current_stock=20,
+        cost_price=10,
+        is_finished_product=False,
+    )
+    db.add(product)
+    db.flush()
+
+    db.add_all([
+        Batch(
+            organization_id=organization.id,
+            product_id=product.id,
+            batch_number=f"EXPIRED-{index}",
+            expiry_date=today - timedelta(days=index + 1),
+            quantity=1,
+            remaining_quantity=1,
+            purchase_price=10,
+        )
+        for index in range(12)
+    ])
+    db.commit()
+
+    result = dashboard_service.get_expired_items(db, organization.id)
+
+    assert result["count"] == 12
+    assert len(result["items"]) == 10
+    assert all(item["days_left"] < 0 for item in result["items"])

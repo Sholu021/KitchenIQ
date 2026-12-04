@@ -37,6 +37,11 @@ export const getExpiringItems = async () => {
   return response.data;
 };
 
+export const getExpiredItems = async () => {
+  const response = await apiClient.get("/dashboard/expired-items");
+  return response.data;
+};
+
 export async function getTopSellingRecipes() {
   const response = await apiClient.get("/dashboard/top-selling-recipes");
   return response.data;

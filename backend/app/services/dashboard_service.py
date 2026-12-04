@@ -392,44 +392,83 @@ def get_low_stock_items(
         for p in products
     ]
 
+def _serialize_expiry_batches(batches, today):
+    return [
+        {
+            "id": batch.id,
+            "name": batch.product.name,
+            "quantity": float(batch.remaining_quantity),
+            "unit": batch.product.unit,
+            "expiry_date": batch.expiry_date,
+            "days_left": (batch.expiry_date - today).days,
+        }
+        for batch in batches
+    ]
+
+
 def get_expiring_items(
     db: Session,
     organization_id: int,
 ):
-    from datetime import date
+    """Return positive-stock batches expiring from today through day 30."""
+    today = get_ist_today()
+    in_30_days = today + timedelta(days=30)
 
     batches = (
         db.query(Batch)
         .join(Product, Product.id == Batch.product_id)
         .filter(
             Batch.organization_id == organization_id,
+            Product.organization_id == organization_id,
             Batch.remaining_quantity > 0,
             Batch.expiry_date.isnot(None),
-)
-        .order_by(Batch.expiry_date.asc())
+            Batch.expiry_date >= today,
+            Batch.expiry_date <= in_30_days,
+        )
+        .order_by(Batch.expiry_date.asc(), Batch.id.asc())
         .limit(10)
         .all()
     )
 
+    return _serialize_expiry_batches(batches, today)
+
+
+def get_expired_items(
+    db: Session,
+    organization_id: int,
+):
+    """Return the total expired-batch count and a capped 10-item preview."""
     today = get_ist_today()
 
-    result = []
+    expired_filters = (
+        Batch.organization_id == organization_id,
+        Product.organization_id == organization_id,
+        Batch.remaining_quantity > 0,
+        Batch.expiry_date.isnot(None),
+        Batch.expiry_date < today,
+    )
 
-    for batch in batches:
-        days_left = (batch.expiry_date - today).days
+    total_count = (
+        db.query(func.count(Batch.id))
+        .join(Product, Product.id == Batch.product_id)
+        .filter(*expired_filters)
+        .scalar()
+    )
 
-        result.append(
-            {
-                "id": batch.id,
-                "name": batch.product.name,
-                "quantity": float(batch.remaining_quantity),
-                "unit": batch.product.unit,
-                "expiry_date": batch.expiry_date,
-                "days_left": days_left,
-            }
-        )
+    batches = (
+        db.query(Batch)
+        .join(Product, Product.id == Batch.product_id)
+        .filter(*expired_filters)
+        .order_by(Batch.expiry_date.asc(), Batch.id.asc())
+        .limit(10)
+        .all()
+    )
 
-    return result
+    return {
+        "count": int(total_count or 0),
+        "items": _serialize_expiry_batches(batches, today),
+    }
+
 
 def get_inventory_value_trend(
     db: Session,
