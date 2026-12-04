@@ -62,3 +62,26 @@ def test_ai_timing_logs_require_explicit_opt_in(caplog, monkeypatch):
     with caplog.at_level("INFO", logger="app.services.ai_service"):
         _log_ai_performance("PERF_DIAG ai_insights provider_ms=%.2f", 12.5)
     assert "PERF_DIAG ai_insights provider_ms=12.50" in caplog.text
+
+def test_diagnostics_middleware_requires_explicit_opt_in(
+    caplog, monkeypatch
+):
+    monkeypatch.delenv("ENABLE_PERFORMANCE_DIAGNOSTICS", raising=False)
+    called = False
+
+    async def call_next(_request):
+        nonlocal called
+        called = True
+        return SimpleNamespace(status_code=200)
+
+    with caplog.at_level("INFO", logger="app.core.performance_diagnostics"):
+        response = asyncio.run(
+            profile_request(
+                _request("/api/v1/dashboard/overview"),
+                call_next,
+            )
+        )
+
+    assert response.status_code == 200
+    assert called
+    assert "PERF_DIAG" not in caplog.text
