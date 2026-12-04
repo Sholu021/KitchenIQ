@@ -32,6 +32,9 @@ def sales_trend(
         )
         start_date = local_start.astimezone(UTC)
         end_date = local_end.astimezone(UTC)
+        # The final bucket is the current IST day. Exclude future-dated sales
+        # so the chart matches summaries that are calculated through now.
+        query_end_date = min(end_date, datetime.now(UTC))
 
         if db.get_bind().dialect.name == "postgresql":
             # PostgreSQL can group by the business-local date directly without
@@ -49,7 +52,7 @@ def sales_trend(
                 .filter(
                     Sale.organization_id == organization_id,
                     Sale.sale_date >= start_date,
-                    Sale.sale_date < end_date,
+                    Sale.sale_date < query_end_date,
                 )
                 .group_by(local_sale_date)
                 .order_by(local_sale_date)
@@ -108,7 +111,7 @@ def sales_trend(
                 .filter(
                     Sale.organization_id == organization_id,
                     Sale.sale_date >= start_date,
-                    Sale.sale_date < end_date,
+                    Sale.sale_date < query_end_date,
                 )
                 .one()
             )

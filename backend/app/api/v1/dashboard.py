@@ -801,7 +801,7 @@ def top_products(
 
 @router.get("/sales-trend")
 def get_sales_trend(
-    days: int = 30,
+    days: int = Query(default=30, ge=1, le=365),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_staff),
 ):

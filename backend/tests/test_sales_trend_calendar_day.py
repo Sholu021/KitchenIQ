@@ -14,6 +14,22 @@ class FrozenDateTime(datetime):
         return instant if tz is None else instant.astimezone(tz)
 
 
+def test_sales_trend_rejects_days_outside_supported_range(client, seed_test_data):
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "staff_a@test.com", "password": "testpass"},
+    )
+    assert login.status_code == 200
+    headers = {"Authorization": f"Bearer {login.cookies['kitcheniq_access']}"}
+
+    for days in (0, -1, 366):
+        response = client.get(
+            f"/api/v1/dashboard/sales-trend?days={days}",
+            headers=headers,
+        )
+        assert response.status_code == 422
+
+
 def test_sales_trend_today_uses_india_calendar_day_boundaries_and_one_aggregate(
     db,
     monkeypatch,
@@ -41,9 +57,15 @@ def test_sales_trend_today_uses_india_calendar_day_boundaries_and_one_aggregate(
         ),
         Sale(
             organization_id=organization_id,
-            sale_date=datetime(2026, 12, 3, 18, 29, 59),
+            sale_date=datetime(2026, 12, 3, 4, 30, 0),
             total_amount=50,
             gross_profit=10,
+        ),
+        Sale(
+            organization_id=organization_id,
+            sale_date=datetime(2026, 12, 3, 8, 30, 0),
+            total_amount=888,
+            gross_profit=888,
         ),
         Sale(
             organization_id=organization_id,
@@ -147,13 +169,13 @@ def test_sales_trend_seven_days_uses_ist_calendar_buckets_and_one_query(
         ),
         Sale(
             organization_id=organization_id,
-            sale_date=datetime(2026, 12, 3, 18, 29, 59),
+            sale_date=datetime(2026, 12, 3, 4, 29, 59),
             total_amount=50,
             gross_profit=13,
         ),
         Sale(
             organization_id=organization_id,
-            sale_date=datetime(2026, 12, 3, 18, 30, 0),
+            sale_date=datetime(2026, 12, 3, 8, 30, 0),
             total_amount=888,
             gross_profit=888,
         ),
