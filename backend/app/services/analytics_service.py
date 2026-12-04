@@ -265,11 +265,16 @@ def get_dead_stock(
 ):
     cutoff = date.today()
 
+    # Match the existing Python predicate exactly: the calendar date of
+    # received_at must be on or before cutoff - days. PostgreSQL's date()
+    # uses the connection timezone, matching the timezone on datetimes
+    # returned by that same connection and then evaluated by .date().
     batch_query = (
         db.query(Batch)
         .filter(
             Batch.organization_id == organization_id,
             Batch.remaining_quantity > 0,
+            func.date(Batch.received_at) <= cutoff - timedelta(days=days),
         )
         .options(joinedload(Batch.product))
     )
