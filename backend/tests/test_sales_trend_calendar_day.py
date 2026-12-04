@@ -245,3 +245,93 @@ def test_sales_trend_seven_days_uses_ist_calendar_buckets_and_one_query(
         },
     ]
     assert len(statements) == 1
+
+
+
+def test_postgresql_sales_trend_builds_ist_grouped_query_and_excludes_future_sales(
+    monkeypatch,
+):
+    """Exercise the PostgreSQL SQL path without requiring a live PG service."""
+    from datetime import date
+    from types import SimpleNamespace
+
+    from sqlalchemy import select
+    from sqlalchemy.dialects import postgresql
+
+    organization_id = 41
+    monkeypatch.setattr(report_service, "datetime", FrozenDateTime)
+
+    class CapturedQuery:
+        def __init__(self, entities):
+            self.entities = entities
+            self.filters = ()
+            self.groups = ()
+            self.orders = ()
+
+        def filter(self, *criteria):
+            self.filters = criteria
+            return self
+
+        def group_by(self, *expressions):
+            self.groups = expressions
+            return self
+
+        def order_by(self, *expressions):
+            self.orders = expressions
+            return self
+
+        def all(self):
+            # Simulated grouped PostgreSQL row: two completed orders today.
+            return [SimpleNamespace(
+                date=date(2026, 12, 3),
+                revenue=150.0,
+                profit=35.0,
+                orders=2,
+            )]
+
+    captured = {}
+
+    def query(*entities):
+        captured["query"] = CapturedQuery(entities)
+        return captured["query"]
+
+    db = SimpleNamespace(
+        get_bind=lambda: SimpleNamespace(
+            dialect=SimpleNamespace(name="postgresql")
+        ),
+        query=query,
+    )
+
+    result = report_service.sales_trend(
+        db,
+        organization_id,
+        days=1,
+        calendar_day=True,
+    )
+
+    statement = (
+        select(*captured["query"].entities)
+        .where(*captured["query"].filters)
+        .group_by(*captured["query"].groups)
+        .order_by(*captured["query"].orders)
+    )
+    compiled = statement.compile(dialect=postgresql.dialect())
+    sql = str(compiled).lower()
+
+    assert "timezone(" in sql
+    assert "asia/kolkata" in str(compiled)
+    assert "sales.organization_id" in sql
+    assert "sales.sale_date >=" in sql
+    assert "sales.sale_date <" in sql
+
+    # Frozen clock is 12:00 IST (06:30 UTC); the SQL upper bound must
+    # exclude a later same-day sale, not extend to next IST midnight.
+    parameters = list(compiled.params.values())
+    assert datetime(2026, 12, 3, 6, 30, tzinfo=ZoneInfo("UTC")) in parameters
+    assert result == [{
+        "date": "2026-12-03",
+        "revenue": 150.0,
+        "profit": 35.0,
+        "orders": 2,
+        "average_order_value": 75.0,
+    }]
