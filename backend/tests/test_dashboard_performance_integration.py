@@ -187,3 +187,71 @@ def test_inventory_health_diagnostics_cover_component_phases(
             f"INVENTORY_HEALTH_PHASE phase={phase} elapsed_ms="
             in caplog.text
         )
+
+
+def test_dead_stock_query_filters_by_calendar_date_without_changing_results(
+    db, seed_test_data, caplog
+):
+    from datetime import date, datetime, time, timedelta, UTC
+
+    from app.models.models import Batch, Product
+    from app.services.analytics_service import get_dead_stock
+
+    organization_id = seed_test_data["org_a_id"]
+    today = date.today()
+    product = Product(
+        organization_id=organization_id,
+        name="Dead Stock Boundary Test",
+        unit="kg",
+        current_stock=10,
+        reorder_level=0,
+        cost_price=2,
+        is_finished_product=False,
+    )
+    db.add(product)
+    db.flush()
+
+    cutoff_day = today - timedelta(days=30)
+    db.add_all(
+        [
+            Batch(
+                organization_id=organization_id,
+                product_id=product.id,
+                batch_number="DEAD-STOCK-30-DAY",
+                expiry_date=today + timedelta(days=60),
+                quantity=4,
+                remaining_quantity=4,
+                purchase_price=3,
+                received_at=datetime.combine(
+                    cutoff_day, time(12, 0), tzinfo=UTC
+                ),
+            ),
+            Batch(
+                organization_id=organization_id,
+                product_id=product.id,
+                batch_number="DEAD-STOCK-29-DAY",
+                expiry_date=today + timedelta(days=60),
+                quantity=6,
+                remaining_quantity=6,
+                purchase_price=5,
+                received_at=datetime.combine(
+                    today - timedelta(days=29), time(12, 0), tzinfo=UTC
+                ),
+            ),
+        ]
+    )
+    db.commit()
+
+    with caplog.at_level("INFO", logger="app.services.analytics_service"):
+        result = get_dead_stock(db=db, organization_id=organization_id)
+
+    assert len(result) == 1
+    assert result[0]["product"] == "Dead Stock Boundary Test"
+    assert result[0]["batch_number"] == "DEAD-STOCK-30-DAY"
+    assert result[0]["remaining_quantity"] == 4
+    assert result[0]["purchase_price"] == 3
+    assert result[0]["inventory_value"] == 12
+    assert result[0]["days_in_stock"] == 30
+    assert result[0]["expiry_date"] == today + timedelta(days=60)
+    assert "dead_stock_query_execute" in caplog.text
+    assert "dead_stock_result_fetch" in caplog.text
