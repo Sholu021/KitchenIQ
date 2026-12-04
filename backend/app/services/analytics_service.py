@@ -53,8 +53,16 @@ def calculate_inventory_value(
     db: Session,
     organization_id: int,
 ):
+    # Inventory valuation only consumes these four Product fields.
+    # Project them directly instead of hydrating full ORM Product entities.
+    # Keep the organization predicate unchanged for tenant isolation.
     product_query = (
-        db.query(Product)
+        db.query(
+            Product.id,
+            Product.current_stock,
+            Product.cost_price,
+            Product.is_finished_product,
+        )
         .filter(Product.organization_id == organization_id)
     )
 
@@ -67,9 +75,11 @@ def calculate_inventory_value(
             product_execute_ms,
         )
 
+    # The projection returns lightweight rows, avoiding Product ORM
+    # materialization while keeping fetch timing independently measurable.
     products = _measure_inventory_valuation_phase(
         "product_result_fetch",
-        lambda: product_result.scalars().all(),
+        product_result.all,
     )
 
     # Value batch-tracked stock at receipt cost, but never count more batch
