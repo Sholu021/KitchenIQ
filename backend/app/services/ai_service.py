@@ -2,7 +2,7 @@ import os
 import json
 from datetime import date, datetime, timedelta, UTC
 from typing import List, Dict, Any, Optional
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy import func
 from app.services.forecast_service import calculate_product_forecast
 from app.models.models import Product, Batch, Sale, SaleItem, Recipe, Supplier
@@ -40,10 +40,15 @@ def serialize_kitchen_state(db: Session, organization_id: int) -> Dict[str, Any]
         })
 
     # 2. Batches (expiring / active)
-    batches = db.query(Batch).filter(
-        Batch.organization_id == organization_id,
-        Batch.remaining_quantity > 0
-    ).all()
+    batches = (
+        db.query(Batch)
+        .options(joinedload(Batch.product))
+        .filter(
+            Batch.organization_id == organization_id,
+            Batch.remaining_quantity > 0,
+        )
+        .all()
+    )
     batches_data = []
     for b in batches:
         batches_data.append({
@@ -57,10 +62,15 @@ def serialize_kitchen_state(db: Session, organization_id: int) -> Dict[str, Any]
 
     # 3. Recent Sales (last 30 days)
     thirty_days_ago = datetime.now(UTC) - timedelta(days=30)
-    sales = db.query(Sale).filter(
-        Sale.organization_id == organization_id,
-        Sale.sale_date >= thirty_days_ago
-    ).all()
+    sales = (
+        db.query(Sale)
+        .options(selectinload(Sale.items).joinedload(SaleItem.recipe))
+        .filter(
+            Sale.organization_id == organization_id,
+            Sale.sale_date >= thirty_days_ago,
+        )
+        .all()
+    )
     sales_data = []
     for s in sales:
         sales_data.append({
