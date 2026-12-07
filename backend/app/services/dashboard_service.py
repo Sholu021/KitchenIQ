@@ -1,4 +1,4 @@
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import case, func
 from datetime import date, datetime, time, timedelta, UTC
 from zoneinfo import ZoneInfo
@@ -417,6 +417,7 @@ def get_expiring_items(
     batches = (
         db.query(Batch)
         .join(Product, Product.id == Batch.product_id)
+        .options(joinedload(Batch.product))
         .filter(
             Batch.organization_id == organization_id,
             Product.organization_id == organization_id,
@@ -458,6 +459,7 @@ def get_expired_items(
     batches = (
         db.query(Batch)
         .join(Product, Product.id == Batch.product_id)
+        .options(joinedload(Batch.product))
         .filter(*expired_filters)
         .order_by(Batch.expiry_date.asc(), Batch.id.asc())
         .limit(10)
