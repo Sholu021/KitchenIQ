@@ -2,6 +2,8 @@ import asyncio
 import logging
 from types import SimpleNamespace
 
+from sqlalchemy.pool import QueuePool
+
 from app.core.performance_diagnostics import (
     PerformanceDiagnosticsMiddleware, _request_metrics, phase_timer,
     record_sql_duration, timed_phase,
@@ -117,7 +119,7 @@ def test_failed_sql_execution_clears_timer_before_next_query():
 
 
 def test_pool_checkout_checkin_records_hold_time_and_concurrency():
-    diagnostics = ConnectionPoolDiagnostics(SimpleNamespace())
+    diagnostics = ConnectionPoolDiagnostics(QueuePool(lambda: object()))
     metrics = _metrics()
     token = _request_metrics.set(metrics)
     record = SimpleNamespace(info={})
@@ -133,17 +135,17 @@ def test_pool_checkout_checkin_records_hold_time_and_concurrency():
 
 
 def test_pool_acquisition_wait_and_timeout_are_recorded():
-    class FakePool:
-        def connect(self):
-            raise __import__("sqlalchemy").exc.TimeoutError("pool timeout")
-    diagnostics = ConnectionPoolDiagnostics(FakePool())
+    from sqlalchemy.exc import TimeoutError as SQLAlchemyPoolTimeout
+    pool = QueuePool(lambda: object(), pool_size=1, max_overflow=0, timeout=0.01)
+    diagnostics = ConnectionPoolDiagnostics(pool)
     diagnostics.install()
+    held_connection = pool.connect()
     metrics = _metrics()
     token = _request_metrics.set(metrics)
     try:
         try:
-            diagnostics.pool.connect()
-        except __import__("sqlalchemy").exc.TimeoutError:
+            pool.connect()
+        except SQLAlchemyPoolTimeout:
             pass
         else:
             raise AssertionError("expected pool timeout")
@@ -151,6 +153,8 @@ def test_pool_acquisition_wait_and_timeout_are_recorded():
         assert metrics["pool_timeout_count"] == 1
     finally:
         _request_metrics.reset(token)
+        held_connection.close()
+        pool.dispose()
 
 
 def test_diagnostics_middleware_is_disabled_by_default(monkeypatch, caplog):
