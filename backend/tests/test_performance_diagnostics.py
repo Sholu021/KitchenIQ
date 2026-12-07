@@ -1,8 +1,6 @@
 import asyncio
 import logging
 
-from starlette.requests import Request
-from starlette.responses import Response
 
 from app.core.performance_diagnostics import (
     PerformanceDiagnosticsMiddleware,
@@ -34,8 +32,8 @@ def test_diagnostics_middleware_is_disabled_by_default(monkeypatch):
     monkeypatch.delenv("ENABLE_PERF_DIAGNOSTICS", raising=False)
 
     async def app(scope, receive, send):
-        response = Response("ok")
-        await response(scope, receive, send)
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok", "more_body": False})
 
     middleware = PerformanceDiagnosticsMiddleware(app)
     scope = {
@@ -72,8 +70,8 @@ def test_diagnostics_middleware_logs_aggregates_without_query_string(monkeypatch
     monkeypatch.setenv("ENABLE_PERF_DIAGNOSTICS", "true")
 
     async def app(scope, receive, send):
-        response = Response("ok")
-        await response(scope, receive, send)
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok", "more_body": False})
 
     middleware = PerformanceDiagnosticsMiddleware(app)
     scope = {
