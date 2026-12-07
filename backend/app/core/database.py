@@ -30,6 +30,7 @@ engine = create_engine(
 # Collect SQL timings only while an opted-in diagnostic request is active.
 event.listen(engine, "before_cursor_execute", record_sql_duration.before)
 event.listen(engine, "after_cursor_execute", record_sql_duration.after)
+event.listen(engine, "handle_error", record_sql_duration.handle_error)
 
 SessionLocal = sessionmaker(
     autocommit=False,
