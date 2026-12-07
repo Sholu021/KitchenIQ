@@ -1,4 +1,5 @@
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
+from app.core.performance_diagnostics import timed_phase
 from sqlalchemy import case, func
 from datetime import date, datetime, time, timedelta, UTC
 from zoneinfo import ZoneInfo
@@ -406,6 +407,7 @@ def _serialize_expiry_batches(batches, today):
     ]
 
 
+@timed_phase("expiry_service")
 def get_expiring_items(
     db: Session,
     organization_id: int,
@@ -417,6 +419,7 @@ def get_expiring_items(
     batches = (
         db.query(Batch)
         .join(Product, Product.id == Batch.product_id)
+        .options(joinedload(Batch.product))
         .filter(
             Batch.organization_id == organization_id,
             Product.organization_id == organization_id,
@@ -433,6 +436,7 @@ def get_expiring_items(
     return _serialize_expiry_batches(batches, today)
 
 
+@timed_phase("expiry_service")
 def get_expired_items(
     db: Session,
     organization_id: int,
@@ -458,6 +462,7 @@ def get_expired_items(
     batches = (
         db.query(Batch)
         .join(Product, Product.id == Batch.product_id)
+        .options(joinedload(Batch.product))
         .filter(*expired_filters)
         .order_by(Batch.expiry_date.asc(), Batch.id.asc())
         .limit(10)

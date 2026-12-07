@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.security import decode_token
+from app.core.performance_diagnostics import phase_timer, timed_phase
 from app.models.models import User, Organization, AuthSessionRecord
 
 reusable_oauth2 = HTTPBearer(auto_error=False)
@@ -17,6 +18,8 @@ ACCESS_COOKIE_NAME = "kitcheniq_access"
 REFRESH_COOKIE_NAME = "kitcheniq_refresh"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
+
+@timed_phase("auth")
 def get_current_user(
     request: Request,
     db: Session = Depends(get_db),
@@ -53,10 +56,11 @@ def get_current_user(
     session_id = payload.get("sid")
     if not session_id:
         raise credentials_exception
-    auth_session = db.query(AuthSessionRecord).filter(
-        AuthSessionRecord.id == session_id,
-        AuthSessionRecord.revoked_at.is_(None),
-    ).first()
+    with phase_timer("auth_session_lookup"):
+        auth_session = db.query(AuthSessionRecord).filter(
+            AuthSessionRecord.id == session_id,
+            AuthSessionRecord.revoked_at.is_(None),
+        ).first()
     if not auth_session:
         raise credentials_exception
     session_expiry = auth_session.expires_at
@@ -74,7 +78,8 @@ def get_current_user(
     except (TypeError, ValueError):
         raise credentials_exception
 
-    user = db.query(User).filter(User.id == user_id_int).first()
+    with phase_timer("user_lookup"):
+        user = db.query(User).filter(User.id == user_id_int).first()
     if user is None or auth_session.user_id != user.id:
         raise credentials_exception
 
@@ -84,7 +89,8 @@ def get_current_user(
             detail="Inactive user"
         )
 
-    org = db.query(Organization).filter(Organization.id == user.organization_id).first()
+    with phase_timer("organization_lookup"):
+        org = db.query(Organization).filter(Organization.id == user.organization_id).first()
     if org and org.subscription_status == "trialing" and org.trial_ends_at:
         trial_ends_at = org.trial_ends_at
         if trial_ends_at.tzinfo is None:
@@ -98,6 +104,7 @@ def get_current_user(
 
     return user
 
+
 class RoleChecker:
     def __init__(self, allowed_roles: List[str]):
         self.allowed_roles = [r.lower() for r in allowed_roles]
@@ -110,9 +117,11 @@ class RoleChecker:
             )
         return current_user
 
+
 require_owner = RoleChecker(["owner"])
 require_manager = RoleChecker(["owner", "manager"])
 require_staff = RoleChecker(["owner", "manager", "staff"])
+
 
 def require_roles(*roles: str):
     return RoleChecker(list(roles))

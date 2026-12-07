@@ -6,6 +6,8 @@ No SQL text, bind parameters, cookies, tokens, or request query strings are logg
 import contextvars
 import logging
 import os
+from contextlib import contextmanager
+from functools import wraps
 from time import perf_counter
 
 logger = logging.getLogger("app.performance_diagnostics")
@@ -41,6 +43,34 @@ class _SQLTimingRecorder:
 record_sql_duration = _SQLTimingRecorder()
 
 
+@contextmanager
+def phase_timer(name):
+    """Accumulate a named synchronous phase duration for the active request."""
+    metrics = _request_metrics.get()
+    if metrics is None:
+        yield
+        return
+
+    started = perf_counter()
+    try:
+        yield
+    finally:
+        elapsed_ms = (perf_counter() - started) * 1000
+        metrics["phase_ms"][name] = metrics["phase_ms"].get(name, 0.0) + elapsed_ms
+
+
+def timed_phase(name):
+    """Decorate a synchronous function with request-scoped phase timing."""
+    def decorate(func):
+        @wraps(func)
+        def wrapped(*args, **kwargs):
+            with phase_timer(name):
+                return func(*args, **kwargs)
+
+        return wrapped
+    return decorate
+
+
 class PerformanceDiagnosticsMiddleware:
     """ASGI middleware logging after the final response body is sent."""
 
@@ -63,6 +93,7 @@ class PerformanceDiagnosticsMiddleware:
             "sql_count": 0,
             "sql_total_ms": 0.0,
             "sql_max_ms": 0.0,
+            "phase_ms": {},
         }
         token = _request_metrics.set(metrics)
         started = perf_counter()
@@ -75,9 +106,12 @@ class PerformanceDiagnosticsMiddleware:
                 return
             logged = True
             duration_ms = (perf_counter() - started) * 1000
+            phases = metrics["phase_ms"]
             logger.info(
                 "Performance diagnostic: method=%s path=%s status=%s "
-                "duration_ms=%.1f sql_count=%s sql_total_ms=%.1f sql_max_ms=%.1f",
+                "duration_ms=%.1f sql_count=%s sql_total_ms=%.1f sql_max_ms=%.1f "
+                "auth_ms=%.1f auth_session_lookup_ms=%.1f user_lookup_ms=%.1f "
+                "organization_lookup_ms=%.1f expiry_service_ms=%.1f",
                 scope.get("method", "UNKNOWN"),
                 path,
                 status_code,
@@ -85,6 +119,11 @@ class PerformanceDiagnosticsMiddleware:
                 metrics["sql_count"],
                 metrics["sql_total_ms"],
                 metrics["sql_max_ms"],
+                phases.get("auth", 0.0),
+                phases.get("auth_session_lookup", 0.0),
+                phases.get("user_lookup", 0.0),
+                phases.get("organization_lookup", 0.0),
+                phases.get("expiry_service", 0.0),
             )
 
         async def send_with_timing(message):

@@ -4,7 +4,9 @@ import logging
 from app.core.performance_diagnostics import (
     PerformanceDiagnosticsMiddleware,
     _request_metrics,
+    phase_timer,
     record_sql_duration,
+    timed_phase,
 )
 
 
@@ -22,6 +24,68 @@ def _scope(path="/api/v1/dashboard/overview", query_string=b""):
         "server": ("testserver", 80),
         "client": ("testclient", 123),
     }
+
+
+def test_timed_phase_accumulates_duration_and_preserves_return_value():
+    metrics = {"phase_ms": {}}
+    token = _request_metrics.set(metrics)
+    try:
+        @timed_phase("auth")
+        def sample(value):
+            return value + 1
+
+        assert sample(4) == 5
+        assert metrics["phase_ms"]["auth"] >= 0
+    finally:
+        _request_metrics.reset(token)
+
+
+def test_phase_timer_accumulates_named_lookup_duration():
+    metrics = {"phase_ms": {}}
+    token = _request_metrics.set(metrics)
+    try:
+        with phase_timer("user_lookup"):
+            sum(range(10))
+
+        assert metrics["phase_ms"]["user_lookup"] >= 0
+    finally:
+        _request_metrics.reset(token)
+
+
+def test_phase_timer_records_duration_when_operation_raises():
+    metrics = {"phase_ms": {}}
+    token = _request_metrics.set(metrics)
+    try:
+        try:
+            with phase_timer("auth_session_lookup"):
+                raise ValueError("expected")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("expected ValueError")
+
+        assert metrics["phase_ms"]["auth_session_lookup"] >= 0
+    finally:
+        _request_metrics.reset(token)
+
+
+def test_timed_phase_records_duration_when_function_raises():
+    metrics = {"phase_ms": {}}
+    token = _request_metrics.set(metrics)
+    try:
+        @timed_phase("auth")
+        def sample():
+            raise ValueError("expected")
+
+        try:
+            sample()
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("expected ValueError")
+        assert metrics["phase_ms"]["auth"] >= 0
+    finally:
+        _request_metrics.reset(token)
 
 
 def test_sql_timing_recorder_accumulates_only_inside_request_context():
@@ -130,6 +194,11 @@ def test_logs_only_after_final_streaming_body_is_sent(monkeypatch, caplog):
     assert send_events.index("final_send_returned") < send_events.index("after_final_body")
     assert "Performance diagnostic:" in caplog.text
     assert "status=200" in caplog.text
+    assert "auth_ms=" in caplog.text
+    assert "auth_session_lookup_ms=" in caplog.text
+    assert "user_lookup_ms=" in caplog.text
+    assert "organization_lookup_ms=" in caplog.text
+    assert "expiry_service_ms=" in caplog.text
     assert "secret=value" not in caplog.text
 
 
