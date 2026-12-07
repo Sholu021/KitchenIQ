@@ -1,7 +1,7 @@
 """Request-scoped SQLAlchemy connection-pool timing hooks.
 
 The pool.connect wrapper measures acquisition wait (including QueuePool waits).
-Pool checkout/checkin events measure connection hold time and checked-out concurrency.
+Pool checkout/checkin events measure connection hold time and observed process concurrency.
 """
 from threading import Lock
 from time import perf_counter
@@ -45,6 +45,9 @@ class ConnectionPoolDiagnostics:
     def _on_checkout(self, dbapi_connection, connection_record, connection_proxy):
         now = perf_counter()
         metrics = _request_metrics.get()
+        # Avoid lock/counter overhead when request diagnostics are disabled.
+        if metrics is None:
+            return
         with self._lock:
             self._checked_out += 1
             self._peak_checked_out = max(self._peak_checked_out, self._checked_out)
@@ -56,7 +59,7 @@ class ConnectionPoolDiagnostics:
         if metrics is not None:
             metrics["pool_checkout_count"] += 1
             metrics["pool_checked_out_current"] = current
-            metrics["pool_checked_out_peak"] = max(metrics["pool_checked_out_peak"], peak)
+            metrics["pool_checked_out_process_peak"] = max(metrics["pool_checked_out_process_peak"], peak)
 
     def _on_checkin(self, dbapi_connection, connection_record):
         started = connection_record.info.pop("_kitcheniq_checkout_started", None)
