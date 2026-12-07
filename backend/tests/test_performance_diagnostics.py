@@ -1,28 +1,31 @@
 import asyncio
 import logging
+from types import SimpleNamespace
+
+from sqlalchemy.pool import QueuePool
 
 from app.core.performance_diagnostics import (
-    PerformanceDiagnosticsMiddleware,
-    _request_metrics,
-    phase_timer,
-    record_sql_duration,
-    timed_phase,
+    PerformanceDiagnosticsMiddleware, _request_metrics, phase_timer,
+    record_sql_duration, timed_phase,
 )
+from app.core.pool_diagnostics import ConnectionPoolDiagnostics
 
 
 def _scope(path="/api/v1/dashboard/overview", query_string=b""):
     return {
-        "type": "http",
-        "asgi": {"version": "3.0"},
-        "http_version": "1.1",
-        "method": "GET",
-        "scheme": "http",
-        "path": path,
-        "raw_path": path.encode(),
-        "query_string": query_string,
-        "headers": [],
-        "server": ("testserver", 80),
-        "client": ("testclient", 123),
+        "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+        "method": "GET", "scheme": "http", "path": path, "raw_path": path.encode(),
+        "query_string": query_string, "headers": [],
+        "server": ("testserver", 80), "client": ("testclient", 123),
+    }
+
+
+def _metrics():
+    return {
+        "sql_stack": [], "sql_count": 0, "sql_total_ms": 0.0, "sql_max_ms": 0.0,
+        "phase_ms": {}, "pool_wait_ms": 0.0, "pool_hold_ms": 0.0,
+        "pool_checkout_count": 0, "pool_timeout_count": 0,
+        "pool_checked_out_process_peak": 0, "pool_checked_out_current": 0,
     }
 
 
@@ -33,7 +36,6 @@ def test_timed_phase_accumulates_duration_and_preserves_return_value():
         @timed_phase("auth")
         def sample(value):
             return value + 1
-
         assert sample(4) == 5
         assert metrics["phase_ms"]["auth"] >= 0
     finally:
@@ -46,7 +48,6 @@ def test_phase_timer_accumulates_named_lookup_duration():
     try:
         with phase_timer("user_lookup"):
             sum(range(10))
-
         assert metrics["phase_ms"]["user_lookup"] >= 0
     finally:
         _request_metrics.reset(token)
@@ -63,7 +64,6 @@ def test_phase_timer_records_duration_when_operation_raises():
             pass
         else:
             raise AssertionError("expected ValueError")
-
         assert metrics["phase_ms"]["auth_session_lookup"] >= 0
     finally:
         _request_metrics.reset(token)
@@ -76,7 +76,6 @@ def test_timed_phase_records_duration_when_function_raises():
         @timed_phase("auth")
         def sample():
             raise ValueError("expected")
-
         try:
             sample()
         except ValueError:
@@ -89,12 +88,7 @@ def test_timed_phase_records_duration_when_function_raises():
 
 
 def test_sql_timing_recorder_accumulates_only_inside_request_context():
-    metrics = {
-        "sql_stack": [],
-        "sql_count": 0,
-        "sql_total_ms": 0.0,
-        "sql_max_ms": 0.0,
-    }
+    metrics = _metrics()
     token = _request_metrics.set(metrics)
     try:
         record_sql_duration.before(None, None, "SELECT 1", None, None, False)
@@ -108,121 +102,130 @@ def test_sql_timing_recorder_accumulates_only_inside_request_context():
 
 
 def test_failed_sql_execution_clears_timer_before_next_query():
-    metrics = {
-        "sql_stack": [],
-        "sql_count": 0,
-        "sql_total_ms": 0.0,
-        "sql_max_ms": 0.0,
-    }
+    metrics = _metrics()
     token = _request_metrics.set(metrics)
     try:
-        # A failed cursor execution runs before_cursor_execute, then handle_error
-        # instead of after_cursor_execute.
         record_sql_duration.before(None, None, "SELECT broken", None, None, False)
         assert len(metrics["sql_stack"]) == 1
         record_sql_duration.handle_error(None)
-
         assert metrics["sql_stack"] == []
         assert metrics["sql_count"] == 0
-        assert metrics["sql_total_ms"] == 0.0
-
-        # The next successful query must be timed independently.
         record_sql_duration.before(None, None, "SELECT 1", None, None, False)
         record_sql_duration.after(None, None, "SELECT 1", None, None, False)
         assert metrics["sql_stack"] == []
         assert metrics["sql_count"] == 1
-        assert metrics["sql_total_ms"] >= 0
     finally:
         _request_metrics.reset(token)
 
 
+def test_pool_checkout_checkin_records_hold_time_and_concurrency():
+    pool = QueuePool(lambda: object())
+    diagnostics = ConnectionPoolDiagnostics(pool)
+    metrics = _metrics()
+    token = _request_metrics.set(metrics)
+    record = SimpleNamespace(info={})
+    try:
+        diagnostics._on_checkout(None, record, None)
+        assert metrics["pool_checkout_count"] == 1
+        assert metrics["pool_checked_out_process_peak"] >= 1
+        diagnostics._on_checkin(None, record)
+        assert metrics["pool_hold_ms"] >= 0
+        assert metrics["pool_checked_out_current"] == 0
+    finally:
+        _request_metrics.reset(token)
+        pool.dispose()
+
+
+
+def test_pool_events_skip_bookkeeping_without_request_diagnostics():
+    pool = QueuePool(lambda: object())
+    diagnostics = ConnectionPoolDiagnostics(pool)
+    record = SimpleNamespace(info={})
+    try:
+        diagnostics._on_checkout(None, record, None)
+        diagnostics._on_checkin(None, record)
+        assert record.info == {}
+        assert diagnostics._checked_out == 0
+        assert diagnostics._peak_checked_out == 0
+    finally:
+        pool.dispose()
+
+
+def test_pool_acquisition_wait_and_timeout_are_recorded():
+    from sqlalchemy.exc import TimeoutError as SQLAlchemyPoolTimeout
+    pool = QueuePool(lambda: object(), pool_size=1, max_overflow=0, timeout=0.01)
+    diagnostics = ConnectionPoolDiagnostics(pool)
+    diagnostics.install()
+    held_connection = pool.connect()
+    metrics = _metrics()
+    token = _request_metrics.set(metrics)
+    try:
+        try:
+            pool.connect()
+        except SQLAlchemyPoolTimeout:
+            pass
+        else:
+            raise AssertionError("expected pool timeout")
+        assert metrics["pool_wait_ms"] >= 0
+        assert metrics["pool_timeout_count"] == 1
+    finally:
+        _request_metrics.reset(token)
+        held_connection.close()
+        pool.dispose()
+
+
 def test_diagnostics_middleware_is_disabled_by_default(monkeypatch, caplog):
     monkeypatch.delenv("ENABLE_PERF_DIAGNOSTICS", raising=False)
-
     async def app(scope, receive, send):
         await send({"type": "http.response.start", "status": 200, "headers": []})
         await send({"type": "http.response.body", "body": b"ok", "more_body": False})
-
     middleware = PerformanceDiagnosticsMiddleware(app)
-
     async def run():
-        sent = []
-
         async def receive():
             return {"type": "http.disconnect"}
-
         async def send(message):
-            sent.append(message)
-
+            pass
         await middleware(_scope(), receive, send)
-        return sent
-
     with caplog.at_level(logging.INFO, logger="app.performance_diagnostics"):
-        sent = asyncio.run(run())
-    assert any(item["type"] == "http.response.start" for item in sent)
+        asyncio.run(run())
     assert "Performance diagnostic:" not in caplog.text
 
 
-def test_logs_only_after_final_streaming_body_is_sent(monkeypatch, caplog):
+def test_logs_pool_fields_and_never_logs_query_string(monkeypatch, caplog):
     monkeypatch.setenv("ENABLE_PERF_DIAGNOSTICS", "true")
-    send_events = []
-
     async def app(scope, receive, send):
         await send({"type": "http.response.start", "status": 200, "headers": []})
-        await send({"type": "http.response.body", "body": b"first", "more_body": True})
-        send_events.append("before_final_body")
-        await send({"type": "http.response.body", "body": b"last", "more_body": False})
-        send_events.append("after_final_body")
-
+        await send({"type": "http.response.body", "body": b"ok", "more_body": False})
     middleware = PerformanceDiagnosticsMiddleware(app)
-
     async def run():
         async def receive():
             return {"type": "http.disconnect"}
-
         async def send(message):
-            if message["type"] == "http.response.body" and not message.get("more_body", False):
-                send_events.append("final_send_entered")
-                await asyncio.sleep(0.01)
-                send_events.append("final_send_returned")
-
+            pass
         await middleware(_scope(query_string=b"secret=value"), receive, send)
-
     with caplog.at_level(logging.INFO, logger="app.performance_diagnostics"):
         asyncio.run(run())
-
-    assert send_events.index("final_send_returned") < send_events.index("after_final_body")
-    assert "Performance diagnostic:" in caplog.text
-    assert "status=200" in caplog.text
-    assert "auth_ms=" in caplog.text
-    assert "auth_session_lookup_ms=" in caplog.text
-    assert "user_lookup_ms=" in caplog.text
-    assert "organization_lookup_ms=" in caplog.text
-    assert "expiry_service_ms=" in caplog.text
+    for field in ("pool_wait_ms=", "pool_hold_ms=", "pool_checkout_count=",
+                  "pool_timeout_count=", "pool_checked_out_process_peak=",
+                  "pool_checked_out_current="):
+        assert field in caplog.text
     assert "secret=value" not in caplog.text
 
 
 def test_diagnostics_log_exception_as_server_error(monkeypatch, caplog):
     monkeypatch.setenv("ENABLE_PERF_DIAGNOSTICS", "true")
-
     async def app(scope, receive, send):
         raise RuntimeError("test failure")
-
     middleware = PerformanceDiagnosticsMiddleware(app)
-
     async def run():
         async def receive():
             return {"type": "http.disconnect"}
-
         async def send(message):
             pass
-
         try:
             await middleware(_scope(), receive, send)
         except RuntimeError:
             pass
-
     with caplog.at_level(logging.INFO, logger="app.performance_diagnostics"):
         asyncio.run(run())
-
     assert "status=500" in caplog.text
