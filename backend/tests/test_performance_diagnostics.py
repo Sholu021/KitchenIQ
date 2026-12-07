@@ -43,6 +43,35 @@ def test_sql_timing_recorder_accumulates_only_inside_request_context():
         _request_metrics.reset(token)
 
 
+def test_failed_sql_execution_clears_timer_before_next_query():
+    metrics = {
+        "sql_stack": [],
+        "sql_count": 0,
+        "sql_total_ms": 0.0,
+        "sql_max_ms": 0.0,
+    }
+    token = _request_metrics.set(metrics)
+    try:
+        # A failed cursor execution runs before_cursor_execute, then handle_error
+        # instead of after_cursor_execute.
+        record_sql_duration.before(None, None, "SELECT broken", None, None, False)
+        assert len(metrics["sql_stack"]) == 1
+        record_sql_duration.handle_error(None)
+
+        assert metrics["sql_stack"] == []
+        assert metrics["sql_count"] == 0
+        assert metrics["sql_total_ms"] == 0.0
+
+        # The next successful query must be timed independently.
+        record_sql_duration.before(None, None, "SELECT 1", None, None, False)
+        record_sql_duration.after(None, None, "SELECT 1", None, None, False)
+        assert metrics["sql_stack"] == []
+        assert metrics["sql_count"] == 1
+        assert metrics["sql_total_ms"] >= 0
+    finally:
+        _request_metrics.reset(token)
+
+
 def test_diagnostics_middleware_is_disabled_by_default(monkeypatch, caplog):
     monkeypatch.delenv("ENABLE_PERF_DIAGNOSTICS", raising=False)
 
