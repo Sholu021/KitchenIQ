@@ -14,8 +14,11 @@ def test_count_dead_stock_uses_organization_scoped_scalar_count():
     result = count_dead_stock(db=db, organization_id=42, days=30)
 
     assert result == 7
-    db.query.assert_called_once_with(__import__("sqlalchemy").func.count(Batch.id))
-    db.query.return_value.filter.assert_called_once()
+    db.query.assert_called_once()
+    assert str(db.query.call_args.args[0]) == f"count({Batch.id})"
+    filters = db.query.return_value.filter.call_args.args
+    assert len(filters) == 4
+    assert db.query.return_value.filter.return_value.scalar.call_count == 1
 
 
 def test_inventory_health_score_uses_dead_stock_count_without_loading_batches():
