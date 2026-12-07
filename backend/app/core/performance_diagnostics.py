@@ -11,7 +11,6 @@ from functools import wraps
 from time import perf_counter
 
 logger = logging.getLogger("app.performance_diagnostics")
-
 _request_metrics = contextvars.ContextVar("kitcheniq_request_metrics", default=None)
 
 
@@ -34,7 +33,6 @@ class _SQLTimingRecorder:
 
     @staticmethod
     def handle_error(exception_context):
-        """Discard the active timer for a failed cursor execution."""
         metrics = _request_metrics.get()
         if metrics is not None and metrics["sql_stack"]:
             metrics["sql_stack"].pop()
@@ -45,12 +43,10 @@ record_sql_duration = _SQLTimingRecorder()
 
 @contextmanager
 def phase_timer(name):
-    """Accumulate a named synchronous phase duration for the active request."""
     metrics = _request_metrics.get()
     if metrics is None:
         yield
         return
-
     started = perf_counter()
     try:
         yield
@@ -60,20 +56,16 @@ def phase_timer(name):
 
 
 def timed_phase(name):
-    """Decorate a synchronous function with request-scoped phase timing."""
     def decorate(func):
         @wraps(func)
         def wrapped(*args, **kwargs):
             with phase_timer(name):
                 return func(*args, **kwargs)
-
         return wrapped
     return decorate
 
 
 class PerformanceDiagnosticsMiddleware:
-    """ASGI middleware logging after the final response body is sent."""
-
     def __init__(self, app):
         self.app = app
 
@@ -89,11 +81,11 @@ class PerformanceDiagnosticsMiddleware:
             return
 
         metrics = {
-            "sql_stack": [],
-            "sql_count": 0,
-            "sql_total_ms": 0.0,
-            "sql_max_ms": 0.0,
-            "phase_ms": {},
+            "sql_stack": [], "sql_count": 0, "sql_total_ms": 0.0,
+            "sql_max_ms": 0.0, "phase_ms": {},
+            "pool_wait_ms": 0.0, "pool_hold_ms": 0.0,
+            "pool_checkout_count": 0, "pool_timeout_count": 0,
+            "pool_checked_out_peak": 0, "pool_checked_out_current": 0,
         }
         token = _request_metrics.set(metrics)
         started = perf_counter()
@@ -111,19 +103,17 @@ class PerformanceDiagnosticsMiddleware:
                 "Performance diagnostic: method=%s path=%s status=%s "
                 "duration_ms=%.1f sql_count=%s sql_total_ms=%.1f sql_max_ms=%.1f "
                 "auth_ms=%.1f auth_session_lookup_ms=%.1f user_lookup_ms=%.1f "
-                "organization_lookup_ms=%.1f expiry_service_ms=%.1f",
-                scope.get("method", "UNKNOWN"),
-                path,
-                status_code,
-                duration_ms,
-                metrics["sql_count"],
-                metrics["sql_total_ms"],
-                metrics["sql_max_ms"],
-                phases.get("auth", 0.0),
-                phases.get("auth_session_lookup", 0.0),
-                phases.get("user_lookup", 0.0),
-                phases.get("organization_lookup", 0.0),
-                phases.get("expiry_service", 0.0),
+                "organization_lookup_ms=%.1f expiry_service_ms=%.1f "
+                "pool_wait_ms=%.1f pool_hold_ms=%.1f pool_checkout_count=%s "
+                "pool_timeout_count=%s pool_checked_out_peak=%s pool_checked_out_current=%s",
+                scope.get("method", "UNKNOWN"), path, status_code, duration_ms,
+                metrics["sql_count"], metrics["sql_total_ms"], metrics["sql_max_ms"],
+                phases.get("auth", 0.0), phases.get("auth_session_lookup", 0.0),
+                phases.get("user_lookup", 0.0), phases.get("organization_lookup", 0.0),
+                phases.get("expiry_service", 0.0), metrics["pool_wait_ms"],
+                metrics["pool_hold_ms"], metrics["pool_checkout_count"],
+                metrics["pool_timeout_count"], metrics["pool_checked_out_peak"],
+                metrics["pool_checked_out_current"],
             )
 
         async def send_with_timing(message):
@@ -131,15 +121,11 @@ class PerformanceDiagnosticsMiddleware:
             if message["type"] == "http.response.start":
                 status_code = message["status"]
             await send(message)
-            if (
-                message["type"] == "http.response.body"
-                and not message.get("more_body", False)
-            ):
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
                 log_completion()
 
         try:
             await self.app(scope, receive, send_with_timing)
         finally:
-            # Covers exceptions and applications that terminate without a final body.
             log_completion()
             _request_metrics.reset(token)
