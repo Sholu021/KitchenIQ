@@ -30,6 +30,13 @@ class _SQLTimingRecorder:
         metrics["sql_total_ms"] += elapsed_ms
         metrics["sql_max_ms"] = max(metrics["sql_max_ms"], elapsed_ms)
 
+    @staticmethod
+    def handle_error(exception_context):
+        """Discard the active timer for a failed cursor execution."""
+        metrics = _request_metrics.get()
+        if metrics is not None and metrics["sql_stack"]:
+            metrics["sql_stack"].pop()
+
 
 record_sql_duration = _SQLTimingRecorder()
 
