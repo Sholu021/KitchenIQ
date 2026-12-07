@@ -117,7 +117,7 @@ def calculate_inventory_health_score(
         days=7,
     )
 
-    dead_stock = get_dead_stock(
+    dead_stock_count = count_dead_stock(
         db=db,
         organization_id=organization_id,
     )
@@ -143,8 +143,6 @@ def calculate_inventory_health_score(
 
     low_stock_count = len(low_stock)
     expiring_count = len(expiring)
-    dead_stock_count = len(dead_stock)
-
     score = 100
     score -= reorder_now * 15
     score -= low_stock_count * 8
@@ -170,6 +168,26 @@ def calculate_inventory_health_score(
         "dead_stock": dead_stock_count,
         "reorder_now": reorder_now,
     }
+
+def count_dead_stock(
+    db: Session,
+    organization_id: int,
+    days: int = 30,
+):
+    """Count dead-stock batches without loading and serializing every batch."""
+    cutoff = date.today()
+    return (
+        db.query(func.count(Batch.id))
+        .filter(
+            Batch.organization_id == organization_id,
+            Batch.remaining_quantity > 0,
+            Batch.received_at.isnot(None),
+            func.date(Batch.received_at) <= cutoff - timedelta(days=days),
+        )
+        .scalar()
+        or 0
+    )
+
 
 def get_dead_stock(
     db: Session,
