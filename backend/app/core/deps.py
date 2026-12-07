@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.security import decode_token
+from app.core.performance_diagnostics import timed_phase
 from app.models.models import User, Organization, AuthSessionRecord
 
 reusable_oauth2 = HTTPBearer(auto_error=False)
@@ -17,6 +18,7 @@ ACCESS_COOKIE_NAME = "kitcheniq_access"
 REFRESH_COOKIE_NAME = "kitcheniq_refresh"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
+@timed_phase("auth")
 def get_current_user(
     request: Request,
     db: Session = Depends(get_db),
