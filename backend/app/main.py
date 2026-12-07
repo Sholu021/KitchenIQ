@@ -11,6 +11,7 @@ from app.routes.analytics import router as analytics_router
 from app.core.logging import setup_logging
 from app.core.exceptions import register_exception_handlers
 from app.core.client_disconnect import ClientDisconnectMiddleware
+from app.core.performance_diagnostics import PerformanceDiagnosticsMiddleware
 from app.core.rate_limit import limiter
 from app.api.v1.router import router as api_router
 
@@ -145,4 +146,5 @@ app.include_router(audit_router, prefix="/api/v1")
 
 # Keep this outermost among user middleware so disconnects raised by the
 # ASGI server's send callable do not reach the generic application error logger.
+app.add_middleware(PerformanceDiagnosticsMiddleware)
 app.add_middleware(ClientDisconnectMiddleware)

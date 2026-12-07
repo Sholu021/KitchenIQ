@@ -1,7 +1,8 @@
 from dotenv import load_dotenv
 import os
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
+from app.core.performance_diagnostics import record_sql_duration
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
 
 load_dotenv()
@@ -25,6 +26,11 @@ engine = create_engine(
     pool_pre_ping=True,
     connect_args=connect_args,
 )
+
+# Collect SQL timings only while an opted-in diagnostic request is active.
+event.listen(engine, "before_cursor_execute", record_sql_duration.before)
+event.listen(engine, "after_cursor_execute", record_sql_duration.after)
+event.listen(engine, "handle_error", record_sql_duration.handle_error)
 
 SessionLocal = sessionmaker(
     autocommit=False,
