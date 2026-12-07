@@ -8,8 +8,6 @@ import logging
 import os
 from time import perf_counter
 
-from starlette.middleware.base import BaseHTTPMiddleware
-
 logger = logging.getLogger("app.performance_diagnostics")
 
 _request_metrics = contextvars.ContextVar("kitcheniq_request_metrics", default=None)
@@ -36,13 +34,22 @@ class _SQLTimingRecorder:
 record_sql_duration = _SQLTimingRecorder()
 
 
-class PerformanceDiagnosticsMiddleware(BaseHTTPMiddleware):
-    """Emit one aggregate timing line per request when explicitly enabled."""
+class PerformanceDiagnosticsMiddleware:
+    """ASGI middleware logging after the final response body is sent."""
 
-    async def dispatch(self, request, call_next):
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
         enabled = os.getenv("ENABLE_PERF_DIAGNOSTICS", "").strip().lower() == "true"
-        if not enabled or request.url.path in {"/", "/health"}:
-            return await call_next(request)
+        path = scope.get("path", "")
+        if not enabled or path in {"/", "/health"}:
+            await self.app(scope, receive, send)
+            return
 
         metrics = {
             "sql_stack": [],
@@ -53,21 +60,40 @@ class PerformanceDiagnosticsMiddleware(BaseHTTPMiddleware):
         token = _request_metrics.set(metrics)
         started = perf_counter()
         status_code = 500
-        try:
-            response = await call_next(request)
-            status_code = response.status_code
-            return response
-        finally:
+        logged = False
+
+        def log_completion():
+            nonlocal logged
+            if logged:
+                return
+            logged = True
             duration_ms = (perf_counter() - started) * 1000
             logger.info(
                 "Performance diagnostic: method=%s path=%s status=%s "
                 "duration_ms=%.1f sql_count=%s sql_total_ms=%.1f sql_max_ms=%.1f",
-                request.method,
-                request.url.path,
+                scope.get("method", "UNKNOWN"),
+                path,
                 status_code,
                 duration_ms,
                 metrics["sql_count"],
                 metrics["sql_total_ms"],
                 metrics["sql_max_ms"],
             )
+
+        async def send_with_timing(message):
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = message["status"]
+            await send(message)
+            if (
+                message["type"] == "http.response.body"
+                and not message.get("more_body", False)
+            ):
+                log_completion()
+
+        try:
+            await self.app(scope, receive, send_with_timing)
+        finally:
+            # Covers exceptions and applications that terminate without a final body.
+            log_completion()
             _request_metrics.reset(token)
