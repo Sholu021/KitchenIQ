@@ -25,7 +25,7 @@ def _metrics():
         "sql_stack": [], "sql_count": 0, "sql_total_ms": 0.0, "sql_max_ms": 0.0,
         "phase_ms": {}, "pool_wait_ms": 0.0, "pool_hold_ms": 0.0,
         "pool_checkout_count": 0, "pool_timeout_count": 0,
-        "pool_checked_out_peak": 0, "pool_checked_out_current": 0,
+        "pool_checked_out_process_peak": 0, "pool_checked_out_current": 0,
     }
 
 
@@ -119,19 +119,21 @@ def test_failed_sql_execution_clears_timer_before_next_query():
 
 
 def test_pool_checkout_checkin_records_hold_time_and_concurrency():
-    diagnostics = ConnectionPoolDiagnostics(QueuePool(lambda: object()))
+    pool = QueuePool(lambda: object())
+    diagnostics = ConnectionPoolDiagnostics(pool)
     metrics = _metrics()
     token = _request_metrics.set(metrics)
     record = SimpleNamespace(info={})
     try:
         diagnostics._on_checkout(None, record, None)
         assert metrics["pool_checkout_count"] == 1
-        assert metrics["pool_checked_out_peak"] >= 1
+        assert metrics["pool_checked_out_process_peak"] >= 1
         diagnostics._on_checkin(None, record)
         assert metrics["pool_hold_ms"] >= 0
         assert metrics["pool_checked_out_current"] == 0
     finally:
         _request_metrics.reset(token)
+        pool.dispose()
 
 
 def test_pool_acquisition_wait_and_timeout_are_recorded():
@@ -189,7 +191,7 @@ def test_logs_pool_fields_and_never_logs_query_string(monkeypatch, caplog):
     with caplog.at_level(logging.INFO, logger="app.performance_diagnostics"):
         asyncio.run(run())
     for field in ("pool_wait_ms=", "pool_hold_ms=", "pool_checkout_count=",
-                  "pool_timeout_count=", "pool_checked_out_peak=",
+                  "pool_timeout_count=", "pool_checked_out_process_peak=",
                   "pool_checked_out_current="):
         assert field in caplog.text
     assert "secret=value" not in caplog.text
