@@ -85,7 +85,7 @@ class PerformanceDiagnosticsMiddleware:
             "sql_max_ms": 0.0, "phase_ms": {},
             "pool_wait_ms": 0.0, "pool_hold_ms": 0.0,
             "pool_checkout_count": 0, "pool_timeout_count": 0,
-            "pool_checked_out_peak": 0, "pool_checked_out_current": 0,
+            "pool_checked_out_process_peak": 0, "pool_checked_out_current": 0,
         }
         token = _request_metrics.set(metrics)
         started = perf_counter()
@@ -105,14 +105,14 @@ class PerformanceDiagnosticsMiddleware:
                 "auth_ms=%.1f auth_session_lookup_ms=%.1f user_lookup_ms=%.1f "
                 "organization_lookup_ms=%.1f expiry_service_ms=%.1f "
                 "pool_wait_ms=%.1f pool_hold_ms=%.1f pool_checkout_count=%s "
-                "pool_timeout_count=%s pool_checked_out_peak=%s pool_checked_out_current=%s",
+                "pool_timeout_count=%s pool_checked_out_process_peak=%s pool_checked_out_current=%s",
                 scope.get("method", "UNKNOWN"), path, status_code, duration_ms,
                 metrics["sql_count"], metrics["sql_total_ms"], metrics["sql_max_ms"],
                 phases.get("auth", 0.0), phases.get("auth_session_lookup", 0.0),
                 phases.get("user_lookup", 0.0), phases.get("organization_lookup", 0.0),
                 phases.get("expiry_service", 0.0), metrics["pool_wait_ms"],
                 metrics["pool_hold_ms"], metrics["pool_checkout_count"],
-                metrics["pool_timeout_count"], metrics["pool_checked_out_peak"],
+                metrics["pool_timeout_count"], metrics["pool_checked_out_process_peak"],
                 metrics["pool_checked_out_current"],
             )
 
