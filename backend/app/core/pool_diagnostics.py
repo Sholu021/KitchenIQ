@@ -64,10 +64,12 @@ class ConnectionPoolDiagnostics:
     def _on_checkin(self, dbapi_connection, connection_record):
         started = connection_record.info.pop("_kitcheniq_checkout_started", None)
         metrics = connection_record.info.pop("_kitcheniq_request_metrics", None)
+        if started is None or metrics is None:
+            return
+
         with self._lock:
             self._checked_out = max(0, self._checked_out - 1)
             current = self._checked_out
 
-        if started is not None and metrics is not None:
-            metrics["pool_hold_ms"] += (perf_counter() - started) * 1000
-            metrics["pool_checked_out_current"] = current
+        metrics["pool_hold_ms"] += (perf_counter() - started) * 1000
+        metrics["pool_checked_out_current"] = current
