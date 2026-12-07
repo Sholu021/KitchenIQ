@@ -45,6 +45,9 @@ def _seed_expiry_batches(db, expiry_date):
     ]
     db.add_all(batches)
     db.flush()
+    # Ensure Product instances are not already in the identity map; otherwise
+    # lazy many-to-one loads can be hidden by the test fixture's cached objects.
+    db.expunge_all()
     return organization.id
 
 
