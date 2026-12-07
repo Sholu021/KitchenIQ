@@ -18,6 +18,7 @@ from app.api.v1.scheduled_reports import router as scheduled_reports_router
 from app.api.v1.notifications import router as notifications_router
 from app.api.v1.audit import router as audit_router
 from app.api.v1.billing import router as billing_router
+from app.api.v1.onboarding import router as onboarding_router
 
 
 router = APIRouter()
@@ -40,3 +41,4 @@ router.include_router(scheduled_reports_router)
 router.include_router(notifications_router)
 router.include_router(audit_router)
 router.include_router(billing_router)
+router.include_router(onboarding_router)
