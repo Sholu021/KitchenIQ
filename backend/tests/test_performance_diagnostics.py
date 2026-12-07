@@ -136,6 +136,21 @@ def test_pool_checkout_checkin_records_hold_time_and_concurrency():
         pool.dispose()
 
 
+
+def test_pool_events_skip_bookkeeping_without_request_diagnostics():
+    pool = QueuePool(lambda: object())
+    diagnostics = ConnectionPoolDiagnostics(pool)
+    record = SimpleNamespace(info={})
+    try:
+        diagnostics._on_checkout(None, record, None)
+        diagnostics._on_checkin(None, record)
+        assert record.info == {}
+        assert diagnostics._checked_out == 0
+        assert diagnostics._peak_checked_out == 0
+    finally:
+        pool.dispose()
+
+
 def test_pool_acquisition_wait_and_timeout_are_recorded():
     from sqlalchemy.exc import TimeoutError as SQLAlchemyPoolTimeout
     pool = QueuePool(lambda: object(), pool_size=1, max_overflow=0, timeout=0.01)
