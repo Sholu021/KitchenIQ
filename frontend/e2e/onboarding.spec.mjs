@@ -1,15 +1,26 @@
 import { test, expect } from '@playwright/test';
 
 async function enterDemoAndOpenOnboarding(page, statusHandler) {
+  let demoAuthenticated = false;
+
   await page.route('**/api/v1/**', async (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname;
 
     if (path.endsWith('/auth/me')) {
-      await route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ detail: 'Not authenticated' }) });
+      if (!demoAuthenticated) {
+        await route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ detail: 'Not authenticated' }) });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ role: 'Owner', organization_id: 987654, full_name: 'KitchenIQ Test User' }),
+      });
       return;
     }
     if (path.endsWith('/auth/demo')) {
+      demoAuthenticated = true;
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
