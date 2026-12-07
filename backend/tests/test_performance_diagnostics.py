@@ -54,7 +54,7 @@ def test_diagnostics_middleware_is_disabled_by_default(monkeypatch):
         sent = []
 
         async def receive():
-            return {"type": "http.request", "body": b"", "more_body": False}
+            return {"type": "http.disconnect"}
 
         async def send(message):
             sent.append(message)
@@ -90,7 +90,7 @@ def test_diagnostics_middleware_logs_aggregates_without_query_string(monkeypatch
 
     async def run():
         async def receive():
-            return {"type": "http.request", "body": b"", "more_body": False}
+            return {"type": "http.disconnect"}
 
         async def send(message):
             pass
