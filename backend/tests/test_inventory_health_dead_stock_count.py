@@ -15,7 +15,7 @@ def test_count_dead_stock_uses_organization_scoped_scalar_count():
 
     assert result == 7
     db.query.assert_called_once()
-    assert str(db.query.call_args.args[0]) == f"count({Batch.id})"
+    assert str(db.query.call_args.args[0]) == "count(batches.id)"
     filters = db.query.return_value.filter.call_args.args
     assert len(filters) == 4
     assert db.query.return_value.filter.return_value.scalar.call_count == 1
