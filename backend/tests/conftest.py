@@ -13,6 +13,7 @@ from app.core.database import Base
 from app.core.deps import get_db
 from app.core.security import get_password_hash
 from app.main import app
+from app.core.rate_limit import limiter
 from app.models.models import Organization, User
 
 # Setup in-memory SQLite for isolated test runs
@@ -107,3 +108,12 @@ def seed_test_data(db):
         "staff_a": staff_a,
         "owner_b": owner_b
     }
+
+
+@pytest.fixture(autouse=True)
+def reset_rate_limit_storage():
+    # Rate-limit state is intentionally process-local. Keep tests isolated so
+    # repeated logins in separate test cases do not share a synthetic account bucket.
+    limiter.reset()
+    yield
+    limiter.reset()
