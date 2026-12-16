@@ -433,3 +433,42 @@ def test_auth_rate_limit_key_does_not_store_plain_email():
     key = get_auth_email_key(request)
     assert "private-email@example.com" not in key
     assert key.startswith("/api/v1/auth/login:email:")
+
+
+
+def test_login_rate_limit_does_not_block_a_different_email(client):
+    for _ in range(10):
+        response = client.post(
+            "/api/v1/auth/login",
+            json={"email": "first-rate-limit@example.com", "password": "wrong"},
+        )
+        assert response.status_code == 401
+
+    other_account = client.post(
+        "/api/v1/auth/login",
+        json={"email": "second-rate-limit@example.com", "password": "wrong"},
+    )
+    assert other_account.status_code == 401
+
+
+def test_inactive_user_login_uses_generic_credentials_error(client, db):
+    org = Organization(name="Inactive Account Organization")
+    db.add(org)
+    db.flush()
+    inactive = User(
+        organization_id=org.id,
+        full_name="Inactive Owner",
+        email="inactive-owner@example.com",
+        hashed_password=get_password_hash("KitchenIQ2026"),
+        role="Owner",
+        is_active=False,
+    )
+    db.add(inactive)
+    db.commit()
+
+    response = client.post(
+        "/api/v1/auth/login",
+        json={"email": "inactive-owner@example.com", "password": "KitchenIQ2026"},
+    )
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Incorrect email or password"
