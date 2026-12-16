@@ -139,7 +139,7 @@ def register_organization_and_owner(
         )
 
 @router.post("/login", response_model=AuthSession)
-@limiter.limit("10/15minutes", key_func=get_auth_email_key)
+@limiter.limit("10 per 15 minutes", key_func=get_auth_email_key)
 def login(
     req: LoginRequest,
     response: Response,
