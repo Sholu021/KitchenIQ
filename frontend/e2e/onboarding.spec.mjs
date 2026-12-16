@@ -144,7 +144,21 @@ test('deduplicates simultaneous focus and visibility onboarding refreshes', asyn
     next_step: 'ingredients',
   };
 
+  let dashboardRequestHandled = false;
   await enterDemoAndOpenOnboarding(page, async (route) => {
+    // The Dashboard progress card performs its own initial status query.
+    // Let that request finish before measuring the onboarding page's
+    // focus/visibility refresh deduplication behavior.
+    if (!dashboardRequestHandled) {
+      dashboardRequestHandled = true;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(status),
+      });
+      return;
+    }
+
     statusRequestCount += 1;
     await pendingStatusResponse;
     await route.fulfill({
