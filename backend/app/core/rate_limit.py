@@ -73,4 +73,5 @@ def get_refresh_token_key(request: Request) -> str:
 limiter = Limiter(
     key_func=get_client_ip,
     storage_uri="memory://",
+    headers_enabled=True,
 )
