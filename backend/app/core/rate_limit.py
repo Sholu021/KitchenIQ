@@ -1,5 +1,4 @@
 import hashlib
-import ipaddress
 import json
 
 from fastapi import Request
@@ -10,18 +9,15 @@ from app.core.security import decode_token
 
 
 def get_client_ip(request: Request) -> str:
-    """Use Render's Cloudflare-overwritten client IP header when available.
+    """Return the immediate ASGI peer address; never trust forwarding headers.
 
-    Do not consume X-Forwarded-For: it may contain client-controlled values.
-    Requests proxied through Vercel can still identify Vercel egress here;
-    account/session keys are therefore used for login, registration and refresh.
+    The Render origin is publicly reachable, and the current deployment has
+    not established an authenticated proxy boundary for CF-Connecting-IP.
+    Therefore forwarded client-IP headers are intentionally ignored. When
+    traffic passes through a shared proxy, this is a proxy address rather
+    than a verified end-user address; IP-based limits are consequently only
+    coarse abuse controls. Account/session keys protect auth endpoints.
     """
-    candidate = request.headers.get("cf-connecting-ip", "").strip()
-    if candidate:
-        try:
-            return str(ipaddress.ip_address(candidate))
-        except ValueError:
-            pass
     return get_remote_address(request)
 
 
