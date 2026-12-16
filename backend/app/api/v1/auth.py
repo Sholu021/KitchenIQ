@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response, Request, status
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_db, get_current_user, require_owner, CSRF_COOKIE_NAME, ACCESS_COOKIE_NAME, REFRESH_COOKIE_NAME
+from app.core.rate_limit import limiter, get_auth_email_key, get_client_ip, get_refresh_token_key
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -72,9 +73,11 @@ def _issue_auth_session(db: Session, user: User, response: Response) -> None:
     _set_auth_cookies(response, access, refresh)
 
 @router.post("/register", response_model=AuthSession, status_code=status.HTTP_201_CREATED)
+@limiter.limit("5/hour", key_func=get_auth_email_key)
 def register_organization_and_owner(
     req: RegisterOrgOwnerRequest,
     response: Response,
+    request: Request,
     db: Session = Depends(get_db)
 ):
     try:
@@ -86,7 +89,7 @@ def register_organization_and_owner(
         if existing_user:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="A user with this email already exists."
+                detail="Unable to complete registration with these details. If you already have an account, please sign in."
             )
 
         # Create Organization
@@ -136,9 +139,11 @@ def register_organization_and_owner(
         )
 
 @router.post("/login", response_model=AuthSession)
+@limiter.limit("10 per 15 minutes", key_func=get_auth_email_key)
 def login(
     req: LoginRequest,
     response: Response,
+    request: Request,
     db: Session = Depends(get_db)
 ):
     user = db.query(User).filter(User.email == req.email).first()
@@ -151,8 +156,9 @@ def login(
     
     if not user.is_active:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Inactive user account"
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect email or password",
+            headers={"WWW-Authenticate": "Bearer"},
         )
 
     # Audit Log
@@ -170,8 +176,10 @@ def login(
 
 
 @router.post("/demo", response_model=AuthSession)
+@limiter.limit("120/hour", key_func=get_client_ip)
 def demo_login(
     response: Response,
+    request: Request,
     db: Session = Depends(get_db),
 ):
     """Create/reuse the isolated public demo account and start a session."""
@@ -246,6 +254,7 @@ def demo_login(
 
 
 @router.post("/refresh", response_model=AuthSession)
+@limiter.limit("30/minute", key_func=get_refresh_token_key)
 def refresh_token(req: RefreshTokenRequest, request: Request, response: Response, db: Session = Depends(get_db)):
     cookie_refresh = request.cookies.get(REFRESH_COOKIE_NAME)
     if not req.refresh_token and cookie_refresh:
