@@ -2,7 +2,7 @@ from datetime import date, timedelta
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
-from app.models.models import Sale, SaleItem, RecipeIngredient, Product, Supplier, Batch
+from app.models.models import Sale, SaleItem, Recipe, RecipeIngredient, Product, Supplier, Batch
 import math
 
 def calculate_product_forecast(
@@ -22,7 +22,8 @@ def calculate_product_forecast(
             func.coalesce(
                 func.sum(
                     SaleItem.quantity *
-                    RecipeIngredient.quantity_required
+                    RecipeIngredient.quantity_required /
+                    func.nullif(Recipe.yield_quantity, 0)
                 ),
                 0,
             )
@@ -32,11 +33,16 @@ def calculate_product_forecast(
             Sale.id == SaleItem.sale_id,
         )
         .join(
+            Recipe,
+            Recipe.id == SaleItem.recipe_id,
+        )
+        .join(
             RecipeIngredient,
-            RecipeIngredient.recipe_id == SaleItem.recipe_id,
+            RecipeIngredient.recipe_id == Recipe.id,
         )
         .filter(
             Sale.organization_id == organization_id,
+            Recipe.organization_id == organization_id,
             RecipeIngredient.product_id == product_id,
             Sale.sale_date >= start_date,
         )
