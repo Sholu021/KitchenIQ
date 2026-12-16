@@ -24,6 +24,7 @@ import {
   ArrowRight
 } from 'lucide-react';
 import Link from 'next/link';
+import OnboardingProgressCard from '@/components/onboarding-progress-card';
 import { useRouter } from "next/navigation";
 import {
   getExecutiveSummary,
@@ -271,6 +272,8 @@ export default function DashboardPage() {
           </Link>
         </div>
       </div>
+
+      <OnboardingProgressCard />
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
