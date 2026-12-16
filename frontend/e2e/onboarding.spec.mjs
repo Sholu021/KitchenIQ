@@ -121,3 +121,47 @@ test('keeps the onboarding checklist usable on a narrow mobile viewport', async 
   expect(hasHorizontalOverflow).toBe(false);
   await expect(page.getByRole('link', { name: /open/i }).first()).toBeVisible();
 });
+
+
+test('deduplicates simultaneous focus and visibility onboarding refreshes', async ({ page }) => {
+  let statusRequestCount = 0;
+  let releaseStatusResponse;
+  const pendingStatusResponse = new Promise((resolve) => {
+    releaseStatusResponse = resolve;
+  });
+  const status = {
+    completed: false,
+    steps: {
+      ingredients: { completed: false, required: true },
+      opening_stock: { completed: false, required: true },
+      recipes: { completed: false, required: false },
+      first_sale: { completed: false, required: false },
+      ai_insights: { completed: false, required: false, tracking_supported: false },
+    },
+    progress_percentage: 0,
+    required_steps_completed: 0,
+    required_steps_total: 2,
+    next_step: 'ingredients',
+  };
+
+  await enterDemoAndOpenOnboarding(page, async (route) => {
+    statusRequestCount += 1;
+    await pendingStatusResponse;
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(status),
+    });
+  });
+
+  await expect.poll(() => statusRequestCount).toBe(1);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('focus'));
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.waitForTimeout(100);
+
+  expect(statusRequestCount).toBe(1);
+  releaseStatusResponse();
+  await expect(page.getByText('0 of 2 required steps complete')).toBeVisible();
+});
