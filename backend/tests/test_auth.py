@@ -392,7 +392,7 @@ def test_refresh_rate_limit_is_scoped_to_refresh_token(client):
     assert blocked.status_code == 429
 
 
-def test_trusted_client_ip_prefers_cloudflare_overwritten_header():
+def test_client_ip_ignores_unverified_forwarding_headers():
     from starlette.requests import Request
     from app.core.rate_limit import get_client_ip
 
@@ -404,12 +404,59 @@ def test_trusted_client_ip_prefers_cloudflare_overwritten_header():
         "path": "/api/v1/auth/login",
         "raw_path": b"/api/v1/auth/login",
         "query_string": b"",
-        "headers": [(b"cf-connecting-ip", b"203.0.113.25"), (b"x-forwarded-for", b"198.51.100.77")],
+        "headers": [
+            (b"cf-connecting-ip", b"203.0.113.25"),
+            (b"x-forwarded-for", b"198.51.100.77"),
+        ],
         "client": ("10.0.0.8", 12345),
         "server": ("testserver", 443),
     }
     request = Request(scope)
-    assert get_client_ip(request) == "203.0.113.25"
+    # The immediate transport peer is the only address used until a trusted
+    # proxy/origin boundary is configured and verified.
+    assert get_client_ip(request) == "10.0.0.8"
+
+
+def test_refresh_rate_limit_key_is_stable_across_valid_token_rotation():
+    from starlette.requests import Request
+    from app.core.rate_limit import get_refresh_token_key
+    from app.core.security import create_refresh_token
+
+    session_id = "stable-session-id-for-rate-limit-test"
+    old_token = create_refresh_token(
+        subject=123,
+        session_id=session_id,
+        token_id="old-token-id",
+    )
+    rotated_token = create_refresh_token(
+        subject=123,
+        session_id=session_id,
+        token_id="new-token-id",
+    )
+
+    def request_with_cookie(token):
+        return Request({
+            "type": "http",
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "https",
+            "path": "/api/v1/auth/refresh",
+            "raw_path": b"/api/v1/auth/refresh",
+            "query_string": b"",
+            "headers": [(b"cookie", f"kitcheniq_refresh={token}".encode())],
+            "client": ("10.0.0.8", 12345),
+            "server": ("testserver", 443),
+        })
+
+    old_key = get_refresh_token_key(request_with_cookie(old_token))
+    rotated_key = get_refresh_token_key(request_with_cookie(rotated_token))
+
+    assert old_key == rotated_key
+    assert session_id not in old_key
+    assert "old-token-id" not in old_key
+    assert "new-token-id" not in old_key
+    assert old_token not in old_key
+    assert rotated_token not in old_key
 
 
 def test_auth_rate_limit_key_does_not_store_plain_email():
