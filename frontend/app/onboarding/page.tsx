@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -66,18 +66,28 @@ export default function OnboardingPage() {
   const [status, setStatus] = useState<OnboardingStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const statusRequestRef = useRef<Promise<void> | null>(null);
 
-  const refreshStatus = useCallback(async () => {
+  const refreshStatus = useCallback(() => {
+    // Focus and visibility events can fire together. Reuse the in-flight
+    // request so one browser interaction produces only one status fetch.
+    if (statusRequestRef.current) return statusRequestRef.current;
+
     setLoading(true);
     setError('');
-    try {
-      const result = await getOnboardingStatus();
-      setStatus(result);
-    } catch {
-      setError('We could not load your setup progress. Please try again.');
-    } finally {
-      setLoading(false);
-    }
+    const request = (async () => {
+      try {
+        const result = await getOnboardingStatus();
+        setStatus(result);
+      } catch {
+        setError('We could not load your setup progress. Please try again.');
+      } finally {
+        statusRequestRef.current = null;
+        setLoading(false);
+      }
+    })();
+    statusRequestRef.current = request;
+    return request;
   }, []);
 
   useEffect(() => {
