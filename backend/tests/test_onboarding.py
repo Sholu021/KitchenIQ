@@ -128,17 +128,134 @@ def test_recipe_requires_at_least_one_valid_ingredient_line(client, db, seed_tes
     response = client.get("/api/v1/onboarding/status", headers=headers)
     assert response.json()["steps"]["recipes"]["completed"] is False
 
+    recipe_line = RecipeIngredient(
+        recipe_id=empty_recipe.id,
+        product_id=ingredient.id,
+        quantity_required=0,
+    )
+    db.add(recipe_line)
+    db.commit()
+
+    response = client.get("/api/v1/onboarding/status", headers=headers)
+    assert response.json()["steps"]["recipes"]["completed"] is False
+
+    recipe_line.quantity_required = -0.25
+    db.commit()
+    response = client.get("/api/v1/onboarding/status", headers=headers)
+    assert response.json()["steps"]["recipes"]["completed"] is False
+
+    recipe_line.quantity_required = 0.25
+    db.commit()
+    response = client.get("/api/v1/onboarding/status", headers=headers)
+    assert response.json()["steps"]["recipes"]["completed"] is True
+
+
+def test_recipe_with_inactive_ingredient_is_not_complete(client, db, seed_test_data):
+    inactive_ingredient = _ingredient(
+        db,
+        seed_test_data["org_a_id"],
+        is_active=False,
+        sku="ONBOARD-INACTIVE-RECIPE-INGREDIENT",
+    )
+    finished = _ingredient(
+        db,
+        seed_test_data["org_a_id"],
+        name="Inactive Ingredient Dish",
+        sku="ONBOARD-INACTIVE-DISH",
+        is_finished_product=True,
+    )
+    recipe = Recipe(
+        organization_id=seed_test_data["org_a_id"],
+        name="Inactive Ingredient Recipe",
+        yield_quantity=1,
+        yield_unit="serving",
+        selling_price=100,
+        finished_product_id=finished.id,
+    )
+    db.add(recipe)
+    db.flush()
     db.add(
         RecipeIngredient(
-            recipe_id=empty_recipe.id,
-            product_id=ingredient.id,
-            quantity_required=0.25,
+            recipe_id=recipe.id,
+            product_id=inactive_ingredient.id,
+            quantity_required=0.5,
         )
     )
     db.commit()
 
-    response = client.get("/api/v1/onboarding/status", headers=headers)
-    assert response.json()["steps"]["recipes"]["completed"] is True
+    response = client.get(
+        "/api/v1/onboarding/status",
+        headers=_auth_headers(client),
+    )
+    assert response.json()["steps"]["recipes"]["completed"] is False
+
+
+def test_ingredient_and_recipe_progress_are_tenant_scoped(client, db, seed_test_data):
+    ingredient_a = _ingredient(db, seed_test_data["org_a_id"])
+    finished_a = _ingredient(
+        db,
+        seed_test_data["org_a_id"],
+        name="Organization A Dish",
+        sku="ORG-A-DISH",
+        is_finished_product=True,
+    )
+    recipe_a = Recipe(
+        organization_id=seed_test_data["org_a_id"],
+        name="Organization A Recipe",
+        yield_quantity=1,
+        yield_unit="serving",
+        selling_price=100,
+        finished_product_id=finished_a.id,
+    )
+    db.add(recipe_a)
+    db.flush()
+    db.add(
+        RecipeIngredient(
+            recipe_id=recipe_a.id,
+            product_id=ingredient_a.id,
+            quantity_required=0.5,
+        )
+    )
+
+    finished_b = _ingredient(
+        db,
+        seed_test_data["org_b_id"],
+        name="Organization B Dish",
+        sku="ORG-B-DISH",
+        is_finished_product=True,
+    )
+    cross_tenant_recipe = Recipe(
+        organization_id=seed_test_data["org_b_id"],
+        name="Organization B Recipe With Foreign Ingredient",
+        yield_quantity=1,
+        yield_unit="serving",
+        selling_price=100,
+        finished_product_id=finished_b.id,
+    )
+    db.add(cross_tenant_recipe)
+    db.flush()
+    db.add(
+        RecipeIngredient(
+            recipe_id=cross_tenant_recipe.id,
+            product_id=ingredient_a.id,
+            quantity_required=0.5,
+        )
+    )
+    db.commit()
+
+    response_a = client.get(
+        "/api/v1/onboarding/status",
+        headers=_auth_headers(client, "owner_a@test.com"),
+    )
+    response_b = client.get(
+        "/api/v1/onboarding/status",
+        headers=_auth_headers(client, "owner_b@test.com"),
+    )
+
+    assert response_a.json()["steps"]["ingredients"]["completed"] is True
+    assert response_a.json()["steps"]["recipes"]["completed"] is True
+    assert response_b.json()["steps"]["ingredients"]["completed"] is False
+    assert response_b.json()["steps"]["recipes"]["completed"] is False
 
 
 def test_first_sale_is_optional_and_tenant_scoped(client, db, seed_test_data):
