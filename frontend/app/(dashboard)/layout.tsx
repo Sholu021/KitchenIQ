@@ -27,6 +27,7 @@ import {
   ChevronRight,
   Bell,
   Calendar,
+  ClipboardCheck,
 } from "lucide-react";
 
 export default function DashboardLayout({
@@ -87,6 +88,7 @@ export default function DashboardLayout({
   }
   const navigation = [
     { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
+    { name: "Onboarding / Setup Checklist", href: "/onboarding", icon: ClipboardCheck },
     { name: "Inventory & Batches", href: "/inventory", icon: Boxes },
     { name: "Menu Items", href: "/products", icon: ChefHat },
     { name: "Recipes", href: "/recipes", icon: BookOpen },
