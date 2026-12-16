@@ -355,3 +355,81 @@ def test_cookie_refresh_keeps_csrf_stable_and_allows_grace_retry(client, seed_te
         "/api/v1/auth/me",
         headers={"Authorization": f"Bearer {current_access}"},
     ).status_code == 200
+
+
+def test_login_rate_limit_is_scoped_to_normalized_email(client):
+    payload = {"email": "RateLimit-Login@example.com", "password": "wrong"}
+    for _ in range(10):
+        response = client.post("/api/v1/auth/login", json=payload)
+        assert response.status_code == 401
+
+    blocked = client.post("/api/v1/auth/login", json=payload)
+    assert blocked.status_code == 429
+
+
+def test_registration_rate_limit_is_scoped_to_normalized_email(client):
+    payload = {
+        "organization_name": "Rate Limit Kitchen",
+        "owner_name": "Rate Limit Owner",
+        "owner_email": "RateLimit-Register@example.com",
+        "owner_password": "KitchenIQ2026",
+    }
+    statuses = [client.post("/api/v1/auth/register", json=payload).status_code for _ in range(5)]
+    assert statuses[0] == 201
+    assert all(code in (201, 400) for code in statuses)
+
+    blocked = client.post("/api/v1/auth/register", json=payload)
+    assert blocked.status_code == 429
+
+
+def test_refresh_rate_limit_is_scoped_to_refresh_token(client):
+    payload = {"refresh_token": "not-a-valid-refresh-token-for-rate-limit-test"}
+    for _ in range(30):
+        response = client.post("/api/v1/auth/refresh", json=payload)
+        assert response.status_code == 401
+
+    blocked = client.post("/api/v1/auth/refresh", json=payload)
+    assert blocked.status_code == 429
+
+
+def test_trusted_client_ip_prefers_cloudflare_overwritten_header():
+    from starlette.requests import Request
+    from app.core.rate_limit import get_client_ip
+
+    scope = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "https",
+        "path": "/api/v1/auth/login",
+        "raw_path": b"/api/v1/auth/login",
+        "query_string": b"",
+        "headers": [(b"cf-connecting-ip", b"203.0.113.25"), (b"x-forwarded-for", b"198.51.100.77")],
+        "client": ("10.0.0.8", 12345),
+        "server": ("testserver", 443),
+    }
+    request = Request(scope)
+    assert get_client_ip(request) == "203.0.113.25"
+
+
+def test_auth_rate_limit_key_does_not_store_plain_email():
+    from starlette.requests import Request
+    from app.core.rate_limit import get_auth_email_key
+
+    scope = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "https",
+        "path": "/api/v1/auth/login",
+        "raw_path": b"/api/v1/auth/login",
+        "query_string": b"",
+        "headers": [(b"content-type", b"application/json")],
+        "client": ("10.0.0.8", 12345),
+        "server": ("testserver", 443),
+    }
+    request = Request(scope)
+    request._body = b'{"email":"Private-Email@example.com","password":"unused"}'
+    key = get_auth_email_key(request)
+    assert "private-email@example.com" not in key
+    assert key.startswith("/api/v1/auth/login:email:")
