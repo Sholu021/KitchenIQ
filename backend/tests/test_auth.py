@@ -472,3 +472,19 @@ def test_inactive_user_login_uses_generic_credentials_error(client, db):
     )
     assert response.status_code == 401
     assert response.json()["detail"] == "Incorrect email or password"
+
+
+
+def test_refresh_rate_limit_does_not_block_a_different_token(client):
+    for _ in range(30):
+        response = client.post(
+            "/api/v1/auth/refresh",
+            json={"refresh_token": "first-invalid-refresh-token"},
+        )
+        assert response.status_code == 401
+
+    other_token = client.post(
+        "/api/v1/auth/refresh",
+        json={"refresh_token": "second-invalid-refresh-token"},
+    )
+    assert other_token.status_code == 401
