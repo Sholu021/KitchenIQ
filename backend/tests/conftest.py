@@ -11,6 +11,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base
 from app.core.deps import get_db
+from app.core.rate_limit import limiter
 from app.core.security import get_password_hash
 from app.main import app
 from app.models.models import Organization, User
@@ -24,6 +25,24 @@ engine = create_engine(
     poolclass=StaticPool,
 )
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+
+@pytest.fixture(autouse=True)
+def disable_rate_limits_by_default():
+    """Keep shared TestClient IPs from leaking rate-limit counts between tests."""
+    limiter.enabled = False
+    limiter._storage.reset()
+    yield
+    limiter._storage.reset()
+    limiter.enabled = True
+
+
+@pytest.fixture
+def enable_rate_limits(disable_rate_limits_by_default):
+    """Opt in only for tests that explicitly verify throttling behavior."""
+    limiter.enabled = True
+    yield
+    limiter.enabled = False
 
 @pytest.fixture(scope="function")
 def db():
