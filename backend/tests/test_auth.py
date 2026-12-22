@@ -4,16 +4,6 @@ import pytest
 
 from app.core.security import get_password_hash
 from app.models.models import Organization, User, AuthSessionRecord
-from app.core.rate_limit import limiter
-
-
-@pytest.fixture(autouse=True)
-def reset_auth_rate_limit_storage():
-    # Keep request counts isolated between tests while exercising the real limiter.
-    limiter._storage.reset()
-    yield
-    limiter._storage.reset()
-
 def test_login_success(client, seed_test_data):
     response = client.post(
         "/api/v1/auth/login",
@@ -369,6 +359,7 @@ def test_cookie_refresh_keeps_csrf_stable_and_allows_grace_retry(client, seed_te
 
 
 
+@pytest.mark.usefixtures("enable_rate_limits")
 def test_login_rate_limit_returns_429(client):
     for _ in range(20):
         response = client.post(
@@ -384,6 +375,7 @@ def test_login_rate_limit_returns_429(client):
     assert limited.status_code == 429
 
 
+@pytest.mark.usefixtures("enable_rate_limits")
 def test_registration_rate_limit_returns_429(client):
     for index in range(5):
         response = client.post(
@@ -409,6 +401,7 @@ def test_registration_rate_limit_returns_429(client):
     assert limited.status_code == 429
 
 
+@pytest.mark.usefixtures("enable_rate_limits")
 def test_demo_login_rate_limit_returns_429(client):
     for _ in range(10):
         assert client.post("/api/v1/auth/demo").status_code == 200
@@ -417,6 +410,7 @@ def test_demo_login_rate_limit_returns_429(client):
     assert limited.status_code == 429
 
 
+@pytest.mark.usefixtures("enable_rate_limits")
 def test_refresh_rate_limit_returns_429(client):
     for _ in range(30):
         response = client.post(
