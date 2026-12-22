@@ -1,5 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from app.core.security import get_password_hash
 from app.models.models import Organization, User, AuthSessionRecord
 from app.core.rate_limit import limiter
