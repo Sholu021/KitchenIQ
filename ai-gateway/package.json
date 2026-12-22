@@ -7,13 +7,13 @@
     "start": "tsx index.ts"
   },
   "dependencies": {
-    "@ai-sdk/gateway": "latest",
-    "ai": "latest",
-    "dotenv": "latest"
+    "@ai-sdk/gateway": "4.0.16",
+    "ai": "7.0.22",
+    "dotenv": "17.4.2"
   },
   "devDependencies": {
-    "@types/node": "latest",
-    "tsx": "latest",
-    "typescript": "latest"
+    "@types/node": "26.1.1",
+    "tsx": "4.23.0",
+    "typescript": "7.0.2"
   }
 }
