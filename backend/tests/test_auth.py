@@ -1,8 +1,9 @@
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from app.core.security import get_password_hash
 from app.models.models import Organization, User, AuthSessionRecord
-
 def test_login_success(client, seed_test_data):
     response = client.post(
         "/api/v1/auth/login",
@@ -355,3 +356,71 @@ def test_cookie_refresh_keeps_csrf_stable_and_allows_grace_retry(client, seed_te
         "/api/v1/auth/me",
         headers={"Authorization": f"Bearer {current_access}"},
     ).status_code == 200
+
+
+
+@pytest.mark.usefixtures("enable_rate_limits")
+def test_login_rate_limit_returns_429(client):
+    for _ in range(20):
+        response = client.post(
+            "/api/v1/auth/login",
+            json={"email": "missing-user@test.com", "password": "wrong"},
+        )
+        assert response.status_code == 401
+
+    limited = client.post(
+        "/api/v1/auth/login",
+        json={"email": "missing-user@test.com", "password": "wrong"},
+    )
+    assert limited.status_code == 429
+
+
+@pytest.mark.usefixtures("enable_rate_limits")
+def test_registration_rate_limit_returns_429(client):
+    for index in range(5):
+        response = client.post(
+            "/api/v1/auth/register",
+            json={
+                "organization_name": f"Rate Limited Kitchen {index}",
+                "owner_name": "Rate Limit Owner",
+                "owner_email": f"rate-limit-{index}@test.com",
+                "owner_password": "KitchenIQ2026",
+            },
+        )
+        assert response.status_code == 201
+
+    limited = client.post(
+        "/api/v1/auth/register",
+        json={
+            "organization_name": "Sixth Kitchen",
+            "owner_name": "Rate Limit Owner",
+            "owner_email": "rate-limit-sixth@test.com",
+            "owner_password": "KitchenIQ2026",
+        },
+    )
+    assert limited.status_code == 429
+
+
+@pytest.mark.usefixtures("enable_rate_limits")
+def test_demo_login_rate_limit_returns_429(client):
+    for _ in range(10):
+        assert client.post("/api/v1/auth/demo").status_code == 200
+
+    limited = client.post("/api/v1/auth/demo")
+    assert limited.status_code == 429
+
+
+@pytest.mark.usefixtures("enable_rate_limits")
+def test_refresh_rate_limit_returns_429(client):
+    for _ in range(30):
+        response = client.post(
+            "/api/v1/auth/refresh",
+            json={"refresh_token": "not-a-valid-token"},
+        )
+        assert response.status_code == 401
+
+    limited = client.post(
+        "/api/v1/auth/refresh",
+        json={"refresh_token": "not-a-valid-token"},
+    )
+    assert limited.status_code == 429
