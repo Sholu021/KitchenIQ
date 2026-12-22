@@ -259,47 +259,21 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
     signature = request.headers.get("X-Razorpay-Signature", "")
     expected = hmac.new(webhook_secret.encode(), body, hashlib.sha256).hexdigest()
     if not hmac.compare_digest(expected, signature):
-        # Log only non-sensitive fingerprints. These let us distinguish a
-        # wrong secret (including hidden whitespace) from a payload/signature
-        # handling issue without exposing credentials or webhook contents.
-        logging.getLogger(__name__).warning(
-            "Razorpay webhook signature validation failed: "
-            "body_bytes=%d signature_present=%s secret_len=%d "
-            "secret_sha256=%s expected_sha256=%s signature_sha256=%s body_sha256=%s",
-            len(body),
-            bool(signature),
-            len(webhook_secret),
-            hashlib.sha256(webhook_secret.encode()).hexdigest()[:12],
-            hashlib.sha256(expected.encode()).hexdigest()[:12],
-            hashlib.sha256(signature.encode()).hexdigest()[:12],
-            hashlib.sha256(body).hexdigest()[:12],
-        )
         raise HTTPException(status_code=400, detail="Invalid webhook signature")
 
     event = await request.json()
-    # Razorpay webhook payloads do not reliably expose a top-level event ID.
-    # Use the verified raw request body as a stable idempotency key for retries.
     event_id = event.get("id") or f"razorpay:{hashlib.sha256(body).hexdigest()}"
-    provider_created_at = event.get("created_at")
-    if not isinstance(provider_created_at, int) or provider_created_at <= 0:
+    event_name = event.get("event", "")
+    created_at = event.get("created_at")
+    if not isinstance(created_at, int) or created_at <= 0:
         raise HTTPException(status_code=400, detail="Webhook event timestamp is missing or invalid")
-    event_created_at = datetime.fromtimestamp(provider_created_at, tz=timezone.utc)
+    event_created_at = datetime.fromtimestamp(created_at, tz=timezone.utc)
     subscription = event.get("payload", {}).get("subscription", {}).get("entity", {})
     subscription_id = subscription.get("id")
 
-    # Persist provider time to audit and compare event ordering.
     webhook_event = BillingWebhookEvent(
-        event_id=event_id,
-        event_name=event_name,
-        subscription_id=subscription_id,
-        provider_created_at=event_created_at,
-        status="received",
-    )
-    webhook_event = BillingWebhookEvent(
-        event_id=event_id,
-        event_name=event_name,
-        subscription_id=subscription_id,
-        status="received",
+        event_id=event_id, event_name=event_name, subscription_id=subscription_id,
+        provider_created_at=event_created_at, status="received",
     )
     try:
         with db.begin_nested():
@@ -317,63 +291,15 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
     record = (
         db.query(BillingSubscription)
         .filter(BillingSubscription.razorpay_subscription_id == subscription_id)
-        .first()
-    )
-    if not record:
-        # A valid Razorpay delivery can refer to a subscription that
-        # KitchenIQ does not own, such as a standalone Test Mode subscription.
-        # Acknowledge it without mutating any organization or leaving the
-        # webhook event pending.
-        webhook_event.status = "ignored"
-        webhook_event.processed_at = datetime.now(timezone.utc)
-        db.commit()
-        return {"status": "ignored"}
-
-    razorpay_status = subscription.get("status", "")
-    record.status = razorpay_status
-    record.updated_at = datetime.now(timezone.utc)
-
-    org = db.query(Organization).filter(Organization.id == record.organization_id).first()
-    if org is None:
-        webhook_event.status = "ignored"
-        webhook_event.processed_at = datetime.now(timezone.utc)
-        db.commit()
-        return {"status": "ignored", "reason": "organization_not_found"}
-
-    if event_name == "subscription.activated" or razorpay_status == "active":
-        org.subscription_tier = "Pro"
-        org.subscription_status = "active"
-        org.trial_ends_at = None
-        current_end = subscription.get("current_end")
-        if current_end:
-            org.subscription_expires_at = datetime.fromtimestamp(current_end, tz=timezone.utc)
-        elif record.billing_cycle == "annual":
-            org.subscription_expires_at = datetime.now(timezone.utc) + timedelta(days=365)
-        else:
-            org.subscription_expires_at = datetime.now(timezone.utc) + timedelta(days=30)
-    elif event_name in {"subscription.halted", "subscription.cancelled", "subscription.expired", "subscription.completed"}:
-        org.subscription_tier = "Free"
-        org.subscription_status = "active"
-        org.subscription_expires_at = None
-        org.trial_ends_at = None
-
-    webhook_event.status = "processed"
-    webhook_event.processed_at = datetime.now(timezone.utc)
-    db.commit()
-    return {"status": "ok"}
-    record = (
-        db.query(BillingSubscription)
-        .filter(BillingSubscription.razorpay_subscription_id == subscription_id)
         .with_for_update()
         .first()
     )
-    if not record:
+    if record is None:
         webhook_event.status = "ignored"
         webhook_event.processed_at = datetime.now(timezone.utc)
         db.commit()
         return {"status": "ignored"}
 
-    # Provider timestamps, not delivery time, determine the newest state.
     last_event_at = record.last_webhook_event_at
     if last_event_at is not None:
         if last_event_at.tzinfo is None:
@@ -422,3 +348,8 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
         webhook_event.processed_at = datetime.now(timezone.utc)
         db.commit()
         return {"status": "ignored"}
+
+    webhook_event.status = "processed"
+    webhook_event.processed_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"status": "ok"}
