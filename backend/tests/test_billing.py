@@ -196,7 +196,7 @@ def test_create_subscription_reuses_created_checkout(
         json={"email": "owner_a@test.com", "password": "testpass"},
     )
     assert login.status_code == 200
-    headers = {"Authorization": f"Bearer {login.cookies['kitcheniq_access']}"}
+    headers = {"X-CSRF-Token": login.cookies["kitcheniq_csrf"]}
 
     first = client.post(
         "/api/v1/billing/subscriptions",
