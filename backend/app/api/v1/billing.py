@@ -73,7 +73,14 @@ def create_subscription(
     current_user: User = Depends(require_owner),
 ):
     key_id, key_secret, _, monthly_plan, annual_plan = _settings()
-    org = db.query(Organization).filter(Organization.id == current_user.organization_id).first()
+    # Serialize checkout creation per organization. PostgreSQL holds this row lock
+    # until commit, so concurrent owners cannot both create a Razorpay subscription.
+    org = (
+        db.query(Organization)
+        .filter(Organization.id == current_user.organization_id)
+        .with_for_update()
+        .first()
+    )
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
     if org.subscription_tier == "Pro" and org.subscription_status != "trialing":
@@ -83,7 +90,7 @@ def create_subscription(
         db.query(BillingSubscription)
         .filter(
             BillingSubscription.organization_id == org.id,
-            BillingSubscription.status.in_(["authenticated", "active", "pending"]),
+            BillingSubscription.status.in_(["created", "authenticated", "active", "pending"]),
         )
         .order_by(BillingSubscription.created_at.desc())
         .first()
