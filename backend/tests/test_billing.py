@@ -222,3 +222,40 @@ def test_create_subscription_reuses_created_checkout(
     )
     assert len(records) == 1
     assert records[0].status == "created"
+
+def test_webhook_ignores_older_event_after_newer_event(client, db, seed_test_data, monkeypatch):
+    secret = "test-secret"
+    monkeypatch.setenv("RAZORPAY_WEBHOOK_SECRET", secret)
+    org = db.query(Organization).filter(Organization.id == seed_test_data["org_a_id"]).first()
+    subscription_id = "sub_ordered_events"
+    db.add(BillingSubscription(organization_id=org.id, user_id=seed_test_data["owner_a"].id, tier="Pro", billing_cycle="monthly", razorpay_subscription_id=subscription_id, status="created"))
+    db.commit()
+
+    def send(event_id, event_name, status, created_at):
+        payload = {"id": event_id, "created_at": created_at, "event": event_name, "payload": {"subscription": {"entity": {"id": subscription_id, "status": status, "current_end": 1790000000}}}}
+        body, signature = _signed_payload(payload, secret)
+        return client.post("/api/v1/billing/webhook", content=body, headers={"X-Razorpay-Signature": signature})
+
+    newer = send("evt_newer", "subscription.activated", "active", 2000000000)
+    assert newer.status_code == 200
+    db.refresh(org)
+    assert org.subscription_tier == "Pro"
+
+    older = send("evt_older", "subscription.cancelled", "cancelled", 1999999900)
+    assert older.status_code == 200
+    assert older.json() == {"status": "ok", "stale": True}
+    db.refresh(org)
+    assert org.subscription_tier == "Pro"
+    record = db.query(BillingSubscription).filter(BillingSubscription.razorpay_subscription_id == subscription_id).first()
+    assert record.status == "active"
+    assert record.last_webhook_event_at.timestamp() == 2000000000
+
+
+def test_webhook_rejects_missing_provider_timestamp(client, monkeypatch):
+    secret = "test-secret"
+    monkeypatch.setenv("RAZORPAY_WEBHOOK_SECRET", secret)
+    payload = {"id": "evt_without_timestamp", "event": "subscription.activated", "payload": {"subscription": {"entity": {"id": "sub_x", "status": "active"}}}}
+    body, signature = _signed_payload(payload, secret)
+    response = client.post("/api/v1/billing/webhook", content=body, headers={"X-Razorpay-Signature": signature})
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Webhook event timestamp is missing or invalid"
