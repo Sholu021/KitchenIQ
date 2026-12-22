@@ -361,3 +361,64 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
     webhook_event.processed_at = datetime.now(timezone.utc)
     db.commit()
     return {"status": "ok"}
+    record = (
+        db.query(BillingSubscription)
+        .filter(BillingSubscription.razorpay_subscription_id == subscription_id)
+        .with_for_update()
+        .first()
+    )
+    if not record:
+        webhook_event.status = "ignored"
+        webhook_event.processed_at = datetime.now(timezone.utc)
+        db.commit()
+        return {"status": "ignored"}
+
+    # Provider timestamps, not delivery time, determine the newest state.
+    last_event_at = record.last_webhook_event_at
+    if last_event_at is not None:
+        if last_event_at.tzinfo is None:
+            last_event_at = last_event_at.replace(tzinfo=timezone.utc)
+        if event_created_at <= last_event_at:
+            webhook_event.status = "ignored_stale"
+            webhook_event.processed_at = datetime.now(timezone.utc)
+            db.commit()
+            return {"status": "ok", "stale": True}
+
+    org = (
+        db.query(Organization)
+        .filter(Organization.id == record.organization_id)
+        .with_for_update()
+        .first()
+    )
+    if org is None:
+        webhook_event.status = "ignored"
+        webhook_event.processed_at = datetime.now(timezone.utc)
+        db.commit()
+        return {"status": "ignored", "reason": "organization_not_found"}
+
+    razorpay_status = subscription.get("status", "")
+    record.status = razorpay_status or record.status
+    record.last_webhook_event_at = event_created_at
+    record.updated_at = datetime.now(timezone.utc)
+
+    if event_name in {"subscription.activated", "subscription.charged", "subscription.resumed"}:
+        org.subscription_tier = "Pro"
+        org.subscription_status = "active"
+        org.trial_ends_at = None
+        current_end = subscription.get("current_end")
+        if current_end:
+            org.subscription_expires_at = datetime.fromtimestamp(current_end, tz=timezone.utc)
+        elif record.billing_cycle == "annual":
+            org.subscription_expires_at = datetime.now(timezone.utc) + timedelta(days=365)
+        else:
+            org.subscription_expires_at = datetime.now(timezone.utc) + timedelta(days=30)
+    elif event_name in {"subscription.halted", "subscription.cancelled", "subscription.expired", "subscription.completed"}:
+        org.subscription_tier = "Free"
+        org.subscription_status = "active"
+        org.subscription_expires_at = None
+        org.trial_ends_at = None
+    else:
+        webhook_event.status = "ignored"
+        webhook_event.processed_at = datetime.now(timezone.utc)
+        db.commit()
+        return {"status": "ignored"}
