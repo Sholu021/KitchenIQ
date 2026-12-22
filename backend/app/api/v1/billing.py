@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import logging
+import json
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Literal
@@ -16,6 +17,8 @@ from app.models.billing import BillingSubscription, BillingWebhookEvent
 from app.models.models import AuditLog, Organization, User
 
 router = APIRouter(prefix="/billing", tags=["Billing"])
+logger = logging.getLogger(__name__)
+WEBHOOK_MAX_BODY_BYTES = 64 * 1024
 
 RAZORPAY_API = "https://api.razorpay.com/v1"
 
@@ -255,13 +258,39 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
     if not webhook_secret:
         raise HTTPException(status_code=503, detail="Billing webhook is not configured")
 
-    body = await request.body()
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            declared_length = int(content_length)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length")
+        if declared_length < 0 or declared_length > WEBHOOK_MAX_BODY_BYTES:
+            logger.warning("Razorpay webhook rejected: body_size_limit")
+            raise HTTPException(status_code=413, detail="Webhook payload too large")
+
+    chunks = []
+    total_bytes = 0
+    async for chunk in request.stream():
+        total_bytes += len(chunk)
+        if total_bytes > WEBHOOK_MAX_BODY_BYTES:
+            logger.warning("Razorpay webhook rejected: body_size_limit")
+            raise HTTPException(status_code=413, detail="Webhook payload too large")
+        chunks.append(chunk)
+    body = b"".join(chunks)
+
     signature = request.headers.get("X-Razorpay-Signature", "")
     expected = hmac.new(webhook_secret.encode(), body, hashlib.sha256).hexdigest()
     if not hmac.compare_digest(expected, signature):
+        logger.warning("Razorpay webhook rejected: invalid_signature")
         raise HTTPException(status_code=400, detail="Invalid webhook signature")
 
-    event = await request.json()
+    try:
+        event = json.loads(body)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        logger.warning("Razorpay webhook rejected: invalid_json")
+        raise HTTPException(status_code=400, detail="Invalid webhook JSON")
+    if not isinstance(event, dict):
+        raise HTTPException(status_code=400, detail="Invalid webhook JSON")
     event_id = event.get("id") or f"razorpay:{hashlib.sha256(body).hexdigest()}"
     event_name = event.get("event", "")
     created_at = event.get("created_at")
@@ -280,6 +309,7 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
             db.add(webhook_event)
             db.flush()
     except IntegrityError:
+        logger.info("Razorpay webhook duplicate: event_type=%s", event_name)
         return {"status": "ok", "duplicate": True}
 
     if not subscription_id:
@@ -308,6 +338,7 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
             webhook_event.status = "ignored_stale"
             webhook_event.processed_at = datetime.now(timezone.utc)
             db.commit()
+            logger.info("Razorpay webhook ignored: event_type=%s outcome=stale", event_name)
             return {"status": "ok", "stale": True}
 
     org = (
@@ -347,9 +378,11 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
         webhook_event.status = "ignored"
         webhook_event.processed_at = datetime.now(timezone.utc)
         db.commit()
+        logger.info("Razorpay webhook ignored: event_type=%s outcome=unsupported", event_name)
         return {"status": "ignored"}
 
     webhook_event.status = "processed"
     webhook_event.processed_at = datetime.now(timezone.utc)
     db.commit()
+    logger.info("Razorpay webhook processed: event_type=%s", event_name)
     return {"status": "ok"}
