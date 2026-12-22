@@ -49,7 +49,7 @@ def test_webhook_activates_subscription_and_is_idempotent(
     db.commit()
 
     payload = {
-        "id": "evt_test_123",
+        "id": "evt_test_123", "created_at": 1900000000,
         "event": "subscription.activated",
         "payload": {
             "subscription": {
@@ -111,7 +111,7 @@ def test_webhook_halted_returns_organization_to_free(
     db.commit()
 
     payload = {
-        "id": "evt_test_halted",
+        "id": "evt_test_halted", "created_at": 1900000000,
         "event": "subscription.halted",
         "payload": {
             "subscription": {
@@ -145,7 +145,7 @@ def test_webhook_accepts_valid_signature_for_unknown_subscription(
     monkeypatch.setenv("RAZORPAY_WEBHOOK_SECRET", secret)
 
     payload = {
-        "id": "evt_unknown_subscription",
+        "id": "evt_unknown_subscription", "created_at": 1900000000,
         "event": "subscription.activated",
         "payload": {
             "subscription": {
