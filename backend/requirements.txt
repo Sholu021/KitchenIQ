@@ -1,9 +1,9 @@
-fastapi==0.110.0
+fastapi==0.168.3
 uvicorn[standard]==0.28.0
 sqlalchemy==2.0.28
 alembic==1.13.1
-pydantic[email]==2.6.4
-python-jose[cryptography]==3.5.0
+pydantic[email]==2.12.5
+PyJWT==2.15.1
 passlib[bcrypt]==1.7.4
 bcrypt==4.1.2
 python-multipart==0.0.31
@@ -15,4 +15,5 @@ slowapi==0.1.9
 limits==3.13.0
 openpyxl==3.1.5
 reportlab==4.2.2
+Pillow==13.1.0
 APScheduler==3.10.4
