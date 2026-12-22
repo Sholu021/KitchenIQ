@@ -128,7 +128,9 @@ test.describe('core workspace pages with isolated API fixtures', () => {
     await numberInputs.nth(2).fill('5');
     await page.getByRole('button', { name: /Review/ }).click();
     await expect(page.getByText('Playwright Test Beans', { exact: true })).toBeVisible();
+    const createResponse = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/products') && response.request().method() === 'POST');
     await page.getByRole('button', { name: 'Save Product' }).click();
+    await createResponse;
 
     await expect(page.getByText('Playwright Test Beans', { exact: true })).toBeVisible();
     expect(createPayload).toMatchObject({
@@ -196,7 +198,9 @@ test.describe('core workspace pages with isolated API fixtures', () => {
     await page.locator('input[type="number"]').nth(1).fill('21');
     await page.locator('input[type="number"]').nth(2).fill('6');
     await page.getByRole('button', { name: /Review/ }).click();
+    const updateResponse = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/products/601') && response.request().method() === 'PATCH');
     await page.getByRole('button', { name: 'Save Product' }).click();
+    await updateResponse;
 
     await expect(page.getByText('Edited Test Beans', { exact: true })).toBeVisible();
     expect(updatePayload).toMatchObject({
@@ -562,7 +566,9 @@ test('tracks stock movements, batch metadata, and expired stock with isolated fi
   await page.getByPlaceholder('e.g. BATCH-A').fill('PW-FRESH-1403');
   await page.locator('input[type="date"]').fill('2099-12-31');
   await page.getByPlaceholder('e.g. Spoilage disposal, fresh delivery...').fill('Isolated Playwright stock receipt');
+  const movementResponse = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/batches/adjust') && response.request().method() === 'POST');
   await page.getByRole('button', { name: 'Save Movement' }).click();
+  await movementResponse;
 
   expect(adjustmentPayload).toEqual({
     product_id: 1401,
@@ -647,7 +653,9 @@ test('records an isolated stock-out movement with reason and batch allocation', 
   await page.getByRole('button', { name: '- Remove Stock' }).click();
   await page.getByPlaceholder('e.g. 50').fill('3');
   await page.getByPlaceholder('e.g. Spoilage disposal, fresh delivery...').fill('Isolated stock-out test');
+  const movementResponse = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/batches/adjust') && response.request().method() === 'POST');
   await page.getByRole('button', { name: 'Save Movement' }).click();
+  await movementResponse;
 
   expect(adjustmentPayload).toMatchObject({
     product_id: 1501,
@@ -725,7 +733,9 @@ test('records an isolated inventory correction with a reason', async ({ page }) 
   await page.getByRole('button', { name: 'Correction' }).click();
   await page.getByPlaceholder('e.g. 50').fill('2');
   await page.getByPlaceholder('e.g. Spoilage disposal, fresh delivery...').fill('Isolated correction test');
+  const movementResponse = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/batches/adjust') && response.request().method() === 'POST');
   await page.getByRole('button', { name: 'Save Movement' }).click();
+  await movementResponse;
 
   expect(adjustmentPayload).toMatchObject({
     product_id: 1601,
