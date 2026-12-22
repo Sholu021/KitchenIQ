@@ -259,3 +259,31 @@ def test_webhook_rejects_missing_provider_timestamp(client, monkeypatch):
     response = client.post("/api/v1/billing/webhook", content=body, headers={"X-Razorpay-Signature": signature})
     assert response.status_code == 400
     assert response.json()["detail"] == "Webhook event timestamp is missing or invalid"
+
+
+def test_webhook_rejects_oversized_content_length(client, monkeypatch):
+    monkeypatch.setenv("RAZORPAY_WEBHOOK_SECRET", "test-secret")
+    response = client.post(
+        "/api/v1/billing/webhook",
+        content=b"{}",
+        headers={
+            "X-Razorpay-Signature": "irrelevant",
+            "Content-Length": str(64 * 1024 + 1),
+        },
+    )
+    assert response.status_code == 413
+    assert response.json()["detail"] == "Webhook payload too large"
+
+
+def test_webhook_rejects_invalid_json_after_valid_signature(client, monkeypatch):
+    secret = "test-secret"
+    monkeypatch.setenv("RAZORPAY_WEBHOOK_SECRET", secret)
+    body = b"{not-json"
+    signature = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    response = client.post(
+        "/api/v1/billing/webhook",
+        content=body,
+        headers={"X-Razorpay-Signature": signature},
+    )
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Invalid webhook JSON"
