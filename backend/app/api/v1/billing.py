@@ -280,13 +280,21 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
     # Razorpay webhook payloads do not reliably expose a top-level event ID.
     # Use the verified raw request body as a stable idempotency key for retries.
     event_id = event.get("id") or f"razorpay:{hashlib.sha256(body).hexdigest()}"
-    event_name = event.get("event", "")
+    provider_created_at = event.get("created_at")
+    if not isinstance(provider_created_at, int) or provider_created_at <= 0:
+        raise HTTPException(status_code=400, detail="Webhook event timestamp is missing or invalid")
+    event_created_at = datetime.fromtimestamp(provider_created_at, tz=timezone.utc)
     subscription = event.get("payload", {}).get("subscription", {}).get("entity", {})
     subscription_id = subscription.get("id")
 
-    # Razorpay can retry webhook deliveries. Persist the provider event ID
-    # under a unique constraint so the same event cannot mutate billing state
-    # more than once.
+    # Persist provider time to audit and compare event ordering.
+    webhook_event = BillingWebhookEvent(
+        event_id=event_id,
+        event_name=event_name,
+        subscription_id=subscription_id,
+        provider_created_at=event_created_at,
+        status="received",
+    )
     webhook_event = BillingWebhookEvent(
         event_id=event_id,
         event_name=event_name,
