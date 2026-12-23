@@ -33,9 +33,19 @@
     "postcss": "8.5.28",
     "brace-expansion": "^1.1.21",
     "@typescript-eslint/typescript-estree": {
-      "brace-expansion": "^5.0.12"
+      "minimatch": "^11.0.8"
     },
     "cross-spawn": "^7.1.1",
-    "source-map-js": "^1.2.2"
+    "source-map-js": "^1.2.2",
+    "es-toolkit": "^1.53.1",
+    "eslint-plugin-import": {
+      "semver": "^6.3.2"
+    },
+    "eslint-plugin-react": {
+      "semver": "^6.3.2"
+    },
+    "node-exports-info": {
+      "semver": "^6.3.2"
+    }
   }
 }
