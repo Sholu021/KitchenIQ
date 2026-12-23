@@ -8,10 +8,12 @@ on:
       - feature/server-derived-onboarding
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   refresh-frontend-lockfile:
+    permissions:
+      contents: write
     name: Refresh vulnerable frontend lockfile entries
     runs-on: ubuntu-latest
     outputs:
