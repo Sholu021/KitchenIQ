@@ -25,9 +25,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - name: Apply non-breaking npm security fixes
+      - name: Regenerate lockfile from reviewed package overrides
         working-directory: frontend
-        run: npm audit fix
+        run: npm install --package-lock-only --ignore-scripts --no-audit
       - name: Commit refreshed lockfile for same-repository pull requests
         id: commit
         env:
