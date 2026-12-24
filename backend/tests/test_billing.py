@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+from datetime import timezone
 
 from app.models.billing import BillingSubscription
 from app.models.models import Organization
@@ -248,7 +249,11 @@ def test_webhook_ignores_older_event_after_newer_event(client, db, seed_test_dat
     assert org.subscription_tier == "Pro"
     record = db.query(BillingSubscription).filter(BillingSubscription.razorpay_subscription_id == subscription_id).first()
     assert record.status == "active"
-    assert record.last_webhook_event_at.timestamp() == 2000000000
+    stored_event_at = record.last_webhook_event_at
+    assert stored_event_at is not None
+    if stored_event_at.tzinfo is None:
+        stored_event_at = stored_event_at.replace(tzinfo=timezone.utc)
+    assert stored_event_at.timestamp() == 2000000000
 
 
 def test_webhook_rejects_missing_provider_timestamp(client, monkeypatch):
