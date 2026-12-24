@@ -56,3 +56,47 @@ def test_refresh_key_prefers_explicit_body_over_cookie():
     expected = make_request()
     expected._body = request._body
     assert get_refresh_token_key(request) == get_refresh_token_key(expected)
+
+
+@pytest.fixture
+def trusted_ingress(monkeypatch):
+    monkeypatch.setenv("TRUST_RENDER_CF_CLIENT_IP", "true")
+    monkeypatch.setenv("TRUSTED_INGRESS_CIDRS", "10.0.0.5/32")
+
+
+def test_trusted_ingress_disabled_by_default(monkeypatch):
+    monkeypatch.delenv("TRUST_RENDER_CF_CLIENT_IP", raising=False)
+    monkeypatch.setenv("TRUSTED_INGRESS_CIDRS", "10.0.0.5/32")
+    assert get_client_ip(make_request({"CF-Connecting-IP": "8.8.8.8"})) == "10.0.0.5"
+
+
+@pytest.mark.parametrize("address,expected", [
+    ("8.8.8.8", "8.8.8.8"),
+    ("2606:4700:4700::1111", "2606:4700:4700::1111"),
+    ("::ffff:8.8.8.8", "8.8.8.8"),
+    ("bad", "10.0.0.5"),
+    ("8.8.8.8, 1.1.1.1", "10.0.0.5"),
+    ("127.0.0.1", "10.0.0.5"),
+    ("224.0.0.1", "10.0.0.5"),
+    ("fe80::1%eth0", "10.0.0.5"),
+])
+def test_trusted_ingress_address_validation(trusted_ingress, address, expected):
+    assert get_client_ip(make_request({"CF-Connecting-IP": address,
+                                       "X-Forwarded-For": "1.1.1.1"})) == expected
+
+
+def test_untrusted_peer_cannot_supply_identity(trusted_ingress):
+    assert get_client_ip(make_request({"CF-Connecting-IP": "8.8.8.8"},
+                                      client=("10.0.0.6", 12345))) == "10.0.0.6"
+
+
+@pytest.mark.parametrize("cidrs", ["", "0.0.0.0/0", "::/0", "invalid"])
+def test_invalid_ingress_configuration_falls_back(trusted_ingress, monkeypatch, cidrs):
+    monkeypatch.setenv("TRUSTED_INGRESS_CIDRS", cidrs)
+    assert get_client_ip(make_request({"CF-Connecting-IP": "8.8.8.8"})) == "10.0.0.5"
+
+
+def test_duplicate_cloudflare_headers_rejected(trusted_ingress):
+    request = make_request({"CF-Connecting-IP": "8.8.8.8"})
+    request.scope["headers"].append((b"cf-connecting-ip", b"1.1.1.1"))
+    assert get_client_ip(request) == "10.0.0.5"

@@ -1,5 +1,7 @@
 import hashlib
 import json
+import os
+from ipaddress import ip_address, ip_network
 
 from fastapi import Request
 from slowapi import Limiter
@@ -9,16 +11,36 @@ from app.core.security import decode_token
 
 
 def get_client_ip(request: Request) -> str:
-    """Return the immediate ASGI peer address; never trust forwarding headers.
+    """Trust Cloudflare identity only on explicitly configured ingress peers.
 
-    The Render origin is publicly reachable, and the current deployment has
-    not established an authenticated proxy boundary for CF-Connecting-IP.
-    Therefore forwarded client-IP headers are intentionally ignored. When
-    traffic passes through a shared proxy, this is a proxy address rather
-    than a verified end-user address; IP-based limits are consequently only
-    coarse abuse controls. Account/session keys protect auth endpoints.
+    Enable only after verifying provider header sanitization and all ingress
+    paths. CIDRs must identify trusted proxies, not arbitrary private networks.
+    Invalid or ambiguous configuration/header values fall back to the peer.
     """
-    return get_remote_address(request)
+    peer = get_remote_address(request)
+    if os.getenv("TRUST_RENDER_CF_CLIENT_IP", "").lower() != "true":
+        return peer
+    try:
+        networks = [
+            ip_network(value.strip(), strict=True)
+            for value in os.getenv("TRUSTED_INGRESS_CIDRS", "").split(",")
+            if value.strip()
+        ]
+        if not networks or any(network.prefixlen == 0 for network in networks):
+            return peer
+        if not any(ip_address(peer) in network for network in networks):
+            return peer
+        values = request.headers.getlist("cf-connecting-ip")
+        if len(values) != 1 or "%" in values[0]:
+            return peer
+        client = ip_address(values[0])
+        if getattr(client, "ipv4_mapped", None):
+            client = client.ipv4_mapped
+        if not client.is_global or client.is_multicast:
+            return peer
+        return str(client)
+    except ValueError:
+        return peer
 
 
 def get_auth_email_key(request: Request) -> str:
