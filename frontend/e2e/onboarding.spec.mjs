@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-async function enterDemoAndOpenOnboarding(page, statusHandler) {
+async function enterDemoAndOpenOnboarding(page, statusHandler, waitForDashboardStatus) {
   let demoAuthenticated = false;
 
   await page.route('**/api/v1/**', async (route) => {
@@ -46,6 +46,7 @@ async function enterDemoAndOpenOnboarding(page, statusHandler) {
   await page.goto('/login');
   await page.getByRole('button', { name: /explore demo account/i }).click();
   await expect(page).toHaveURL(/dashboard$/);
+  if (waitForDashboardStatus) await waitForDashboardStatus();
   await page.goto('/onboarding');
 }
 
@@ -166,6 +167,9 @@ test('deduplicates simultaneous focus and visibility onboarding refreshes', asyn
       contentType: 'application/json',
       body: JSON.stringify(status),
     });
+  }, async () => {
+    // Do not navigate away until the dashboard's query has actually completed.
+    await expect.poll(() => dashboardRequestHandled).toBe(true);
   });
 
   await expect.poll(() => statusRequestCount).toBe(1);

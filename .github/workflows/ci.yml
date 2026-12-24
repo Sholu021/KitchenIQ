@@ -7,6 +7,9 @@ on:
       - main
       - feature/server-derived-onboarding
 
+permissions:
+  contents: read
+
 jobs:
   backend:
     name: Backend tests
@@ -31,7 +34,7 @@ jobs:
     env:
       DATABASE_URL: sqlite:///./ci.db
       TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/kitcheniq_test
-      JWT_SECRET: ci-only-test-secret
+      JWT_SECRET: ci-only-test-secret-key-with-32-bytes-minimum
       RAZORPAY_KEY_ID: ci-test-key
       RAZORPAY_KEY_SECRET: ci-test-secret
       RAZORPAY_WEBHOOK_SECRET: ci-test-webhook-secret
@@ -69,3 +72,47 @@ jobs:
       - run: npm install --no-save --package-lock=false @playwright/test@1.56.1
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test
+
+  dependency-audit-python:
+    name: Python dependency vulnerability audit
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install audit tooling
+        run: python -m pip install --upgrade pip pip-audit
+      - name: Audit Python dependencies
+        run: pip-audit -r requirements.txt --ignore-vuln GHSA-rr9w-vmjp-9cg9
+
+  dependency-audit-frontend:
+    name: Frontend dependency vulnerability audit
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: npm ci
+      - run: npm audit --audit-level=high
+
+  dependency-audit-ai-gateway:
+    name: AI Gateway dependency vulnerability audit
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ai-gateway
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+      - run: npm audit --audit-level=high
