@@ -37,3 +37,22 @@ def test_ignores_invalid_forwarded_for_and_falls_back_to_socket():
 def test_ignores_cloudflare_header_and_uses_socket_without_render_header():
     request = make_request({"CF-Connecting-IP": "203.0.113.8"})
     assert get_client_ip(request) == "10.0.0.5"
+
+
+def test_refresh_key_uses_cookie_when_body_is_empty():
+    from app.core.rate_limit import get_refresh_token_key
+
+    cookie_request = make_request({"Cookie": "kitcheniq_refresh=synthetic-token"})
+    body_request = make_request()
+    body_request._body = b'{"refresh_token":"synthetic-token"}'
+    assert get_refresh_token_key(cookie_request) == get_refresh_token_key(body_request)
+
+
+def test_refresh_key_prefers_explicit_body_over_cookie():
+    from app.core.rate_limit import get_refresh_token_key
+
+    request = make_request({"Cookie": "kitcheniq_refresh=other-token"})
+    request._body = b'{"refresh_token":"synthetic-token"}'
+    expected = make_request()
+    expected._body = request._body
+    assert get_refresh_token_key(request) == get_refresh_token_key(expected)

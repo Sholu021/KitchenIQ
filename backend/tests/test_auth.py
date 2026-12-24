@@ -361,16 +361,16 @@ def test_cookie_refresh_keeps_csrf_stable_and_allows_grace_retry(client, seed_te
 
 @pytest.mark.usefixtures("enable_rate_limits")
 def test_login_rate_limit_returns_429(client):
-    for _ in range(10):
+    for index in range(20):
         response = client.post(
             "/api/v1/auth/login",
-            json={"email": "missing-user@test.com", "password": "wrong"},
+            json={"email": f"missing-user-{index}@test.com", "password": "wrong"},
         )
         assert response.status_code == 401
 
     limited = client.post(
         "/api/v1/auth/login",
-        json={"email": "missing-user@test.com", "password": "wrong"},
+        json={"email": "missing-user-extra@test.com", "password": "wrong"},
     )
     assert limited.status_code == 429
 
@@ -412,10 +412,10 @@ def test_demo_login_rate_limit_returns_429(client):
 
 @pytest.mark.usefixtures("enable_rate_limits")
 def test_refresh_rate_limit_returns_429(client):
-    for _ in range(30):
+    for index in range(30):
         response = client.post(
             "/api/v1/auth/refresh",
-            json={"refresh_token": "not-a-valid-token"},
+            json={"refresh_token": f"not-a-valid-token-{index}"},
         )
         assert response.status_code == 401
 
