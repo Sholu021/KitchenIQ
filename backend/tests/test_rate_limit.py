@@ -100,3 +100,44 @@ def test_duplicate_cloudflare_headers_rejected(trusted_ingress):
     request = make_request({"CF-Connecting-IP": "8.8.8.8"})
     request.scope["headers"].append((b"cf-connecting-ip", b"1.1.1.1"))
     assert get_client_ip(request) == "10.0.0.5"
+
+
+@pytest.mark.parametrize("cidrs", ["10.0.0.0/24", "10.0.0.0/8", "2001:db8::/64"])
+def test_broad_proxy_network_rejected(trusted_ingress, monkeypatch, cidrs):
+    monkeypatch.setenv("TRUSTED_INGRESS_CIDRS", cidrs)
+    assert get_client_ip(make_request({"CF-Connecting-IP": "8.8.8.8"})) == "10.0.0.5"
+
+
+def test_network_policy_separates_verified_and_fallback(trusted_ingress):
+    from app.core.rate_limit import (
+        get_network_key, registration_network_limit, login_network_limit,
+        demo_network_limit, refresh_network_limit,
+    )
+    verified = get_network_key(make_request({"CF-Connecting-IP": "8.8.8.8"}))
+    fallback = get_network_key(make_request())
+    assert verified == "verified:8.8.8.8"
+    assert fallback == "fallback:10.0.0.5"
+    for policy, strict, coarse in [
+        (registration_network_limit, "5/hour", "10/hour"),
+        (login_network_limit, "20/minute", "40/minute"),
+        (demo_network_limit, "10/minute;120/hour", "20/minute;240/hour"),
+        (refresh_network_limit, "30/minute", "60/minute"),
+    ]:
+        assert policy(verified) == strict
+        assert policy(fallback) == coarse
+
+
+def test_verified_clients_on_same_proxy_have_distinct_keys(trusted_ingress):
+    from app.core.rate_limit import get_network_key
+    assert get_network_key(make_request({"CF-Connecting-IP": "8.8.8.8"})) != get_network_key(
+        make_request({"CF-Connecting-IP": "1.1.1.1"}))
+
+
+def test_throttle_monitor_does_not_log_identity(caplog):
+    from app.core.rate_limit import log_auth_throttle
+    request = make_request({"CF-Connecting-IP": "8.8.8.8"})
+    request.scope["path"] = "/api/v1/auth/login"
+    log_auth_throttle(request)
+    assert "identity_mode=fallback" in caplog.text
+    assert "8.8.8.8" not in caplog.text
+    assert "10.0.0.5" not in caplog.text

@@ -11,7 +11,7 @@ from app.routes.analytics import router as analytics_router
 from app.core.logging import setup_logging
 from app.core.exceptions import register_exception_handlers
 from app.core.client_disconnect import ClientDisconnectMiddleware
-from app.core.rate_limit import limiter
+from app.core.rate_limit import limiter, log_auth_throttle
 from app.api.v1.router import router as api_router
 
 from app.services.scheduler_service import scheduler as report_scheduler
@@ -86,9 +86,14 @@ async def log_cloudflare_request_headers(request: Request, call_next):
 register_exception_handlers(app)
 app.state.limiter = limiter
 
+def monitored_rate_limit_handler(request, exc):
+    log_auth_throttle(request)
+    return _rate_limit_exceeded_handler(request, exc)
+
+
 app.add_exception_handler(
     RateLimitExceeded,
-    _rate_limit_exceeded_handler,
+    monitored_rate_limit_handler,
 )
 
 app.add_middleware(SlowAPIMiddleware)
