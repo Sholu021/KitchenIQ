@@ -34,7 +34,7 @@ jobs:
     env:
       DATABASE_URL: sqlite:///./ci.db
       TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/kitcheniq_test
-      JWT_SECRET: ci-only-test-secret
+      JWT_SECRET: ci-only-test-secret-key-with-32-bytes-minimum
       RAZORPAY_KEY_ID: ci-test-key
       RAZORPAY_KEY_SECRET: ci-test-secret
       RAZORPAY_WEBHOOK_SECRET: ci-test-webhook-secret
