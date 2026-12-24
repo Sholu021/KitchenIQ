@@ -74,13 +74,11 @@ app = FastAPI(
 async def log_cloudflare_request_headers(request: Request, call_next):
     """Log Cloudflare tracing headers for requests that reach the application."""
     cf_ray = request.headers.get("cf-ray", "missing")
-    cf_connecting_ip = request.headers.get("cf-connecting-ip", "missing")
     logger.info(
-        "Incoming request: method=%s path=%s CF-Ray=%s CF-Connecting-IP=%s",
+        "Incoming request: method=%s path=%s CF-Ray=%s",
         request.method,
         request.url.path,
         cf_ray,
-        cf_connecting_ip,
     )
     return await call_next(request)
 

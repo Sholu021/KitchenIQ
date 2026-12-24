@@ -1,0 +1,39 @@
+import pytest
+from starlette.requests import Request
+
+from app.core.rate_limit import get_client_ip
+
+
+def make_request(headers=None, client=("10.0.0.5", 12345)):
+    return Request(
+        {
+            "type": "http",
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "https",
+            "path": "/",
+            "raw_path": b"/",
+            "query_string": b"",
+            "headers": [
+                (key.lower().encode("latin-1"), value.encode("latin-1"))
+                for key, value in (headers or {}).items()
+            ],
+            "client": client,
+            "server": ("testserver", 443),
+        }
+    )
+
+
+def test_ignores_unverified_render_forwarded_for_address():
+    request = make_request({"X-Forwarded-For": "203.0.113.8, 10.0.0.1"})
+    assert get_client_ip(request) == "10.0.0.5"
+
+
+def test_ignores_invalid_forwarded_for_and_falls_back_to_socket():
+    request = make_request({"X-Forwarded-For": "not-an-ip"})
+    assert get_client_ip(request) == "10.0.0.5"
+
+
+def test_ignores_cloudflare_header_and_uses_socket_without_render_header():
+    request = make_request({"CF-Connecting-IP": "203.0.113.8"})
+    assert get_client_ip(request) == "10.0.0.5"

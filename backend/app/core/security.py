@@ -2,7 +2,8 @@
 import os
 from datetime import datetime, timedelta, UTC
 from typing import Any, Union, Optional
-from jose import jwt, JWTError
+import jwt
+from jwt import InvalidTokenError
 
 # Configuration
 JWT_SECRET = os.getenv("JWT_SECRET")
@@ -59,5 +60,5 @@ def decode_token(token: str) -> Optional[dict]:
     try:
         payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
         return payload
-    except JWTError:
+    except InvalidTokenError:
         return None

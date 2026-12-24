@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import logging
+import json
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Literal
@@ -16,6 +17,8 @@ from app.models.billing import BillingSubscription, BillingWebhookEvent
 from app.models.models import AuditLog, Organization, User
 
 router = APIRouter(prefix="/billing", tags=["Billing"])
+logger = logging.getLogger(__name__)
+WEBHOOK_MAX_BODY_BYTES = 64 * 1024
 
 RAZORPAY_API = "https://api.razorpay.com/v1"
 
@@ -73,7 +76,14 @@ def create_subscription(
     current_user: User = Depends(require_owner),
 ):
     key_id, key_secret, _, monthly_plan, annual_plan = _settings()
-    org = db.query(Organization).filter(Organization.id == current_user.organization_id).first()
+    # Serialize checkout creation per organization. PostgreSQL holds this row lock
+    # until commit, so concurrent owners cannot both create a Razorpay subscription.
+    org = (
+        db.query(Organization)
+        .filter(Organization.id == current_user.organization_id)
+        .with_for_update()
+        .first()
+    )
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
     if org.subscription_tier == "Pro" and org.subscription_status != "trialing":
@@ -83,7 +93,7 @@ def create_subscription(
         db.query(BillingSubscription)
         .filter(
             BillingSubscription.organization_id == org.id,
-            BillingSubscription.status.in_(["authenticated", "active", "pending"]),
+            BillingSubscription.status.in_(["created", "authenticated", "active", "pending"]),
         )
         .order_by(BillingSubscription.created_at.desc())
         .first()
@@ -248,49 +258,58 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
     if not webhook_secret:
         raise HTTPException(status_code=503, detail="Billing webhook is not configured")
 
-    body = await request.body()
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            declared_length = int(content_length)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length")
+        if declared_length < 0 or declared_length > WEBHOOK_MAX_BODY_BYTES:
+            logger.warning("Razorpay webhook rejected: body_size_limit")
+            raise HTTPException(status_code=413, detail="Webhook payload too large")
+
+    chunks = []
+    total_bytes = 0
+    async for chunk in request.stream():
+        total_bytes += len(chunk)
+        if total_bytes > WEBHOOK_MAX_BODY_BYTES:
+            logger.warning("Razorpay webhook rejected: body_size_limit")
+            raise HTTPException(status_code=413, detail="Webhook payload too large")
+        chunks.append(chunk)
+    body = b"".join(chunks)
+
     signature = request.headers.get("X-Razorpay-Signature", "")
     expected = hmac.new(webhook_secret.encode(), body, hashlib.sha256).hexdigest()
     if not hmac.compare_digest(expected, signature):
-        # Log only non-sensitive fingerprints. These let us distinguish a
-        # wrong secret (including hidden whitespace) from a payload/signature
-        # handling issue without exposing credentials or webhook contents.
-        logging.getLogger(__name__).warning(
-            "Razorpay webhook signature validation failed: "
-            "body_bytes=%d signature_present=%s secret_len=%d "
-            "secret_sha256=%s expected_sha256=%s signature_sha256=%s body_sha256=%s",
-            len(body),
-            bool(signature),
-            len(webhook_secret),
-            hashlib.sha256(webhook_secret.encode()).hexdigest()[:12],
-            hashlib.sha256(expected.encode()).hexdigest()[:12],
-            hashlib.sha256(signature.encode()).hexdigest()[:12],
-            hashlib.sha256(body).hexdigest()[:12],
-        )
+        logger.warning("Razorpay webhook rejected: invalid_signature")
         raise HTTPException(status_code=400, detail="Invalid webhook signature")
 
-    event = await request.json()
-    # Razorpay webhook payloads do not reliably expose a top-level event ID.
-    # Use the verified raw request body as a stable idempotency key for retries.
+    try:
+        event = json.loads(body)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        logger.warning("Razorpay webhook rejected: invalid_json")
+        raise HTTPException(status_code=400, detail="Invalid webhook JSON")
+    if not isinstance(event, dict):
+        raise HTTPException(status_code=400, detail="Invalid webhook JSON")
     event_id = event.get("id") or f"razorpay:{hashlib.sha256(body).hexdigest()}"
     event_name = event.get("event", "")
+    created_at = event.get("created_at")
+    if not isinstance(created_at, int) or created_at <= 0:
+        raise HTTPException(status_code=400, detail="Webhook event timestamp is missing or invalid")
+    event_created_at = datetime.fromtimestamp(created_at, tz=timezone.utc)
     subscription = event.get("payload", {}).get("subscription", {}).get("entity", {})
     subscription_id = subscription.get("id")
 
-    # Razorpay can retry webhook deliveries. Persist the provider event ID
-    # under a unique constraint so the same event cannot mutate billing state
-    # more than once.
     webhook_event = BillingWebhookEvent(
-        event_id=event_id,
-        event_name=event_name,
-        subscription_id=subscription_id,
-        status="received",
+        event_id=event_id, event_name=event_name, subscription_id=subscription_id,
+        provider_created_at=event_created_at, status="received",
     )
     try:
         with db.begin_nested():
             db.add(webhook_event)
             db.flush()
     except IntegrityError:
+        logger.info("Razorpay webhook duplicate: event_type=%s", event_name)
         return {"status": "ok", "duplicate": True}
 
     if not subscription_id:
@@ -302,30 +321,44 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
     record = (
         db.query(BillingSubscription)
         .filter(BillingSubscription.razorpay_subscription_id == subscription_id)
+        .with_for_update()
         .first()
     )
-    if not record:
-        # A valid Razorpay delivery can refer to a subscription that
-        # KitchenIQ does not own, such as a standalone Test Mode subscription.
-        # Acknowledge it without mutating any organization or leaving the
-        # webhook event pending.
+    if record is None:
         webhook_event.status = "ignored"
         webhook_event.processed_at = datetime.now(timezone.utc)
         db.commit()
         return {"status": "ignored"}
 
-    razorpay_status = subscription.get("status", "")
-    record.status = razorpay_status
-    record.updated_at = datetime.now(timezone.utc)
+    last_event_at = record.last_webhook_event_at
+    if last_event_at is not None:
+        if last_event_at.tzinfo is None:
+            last_event_at = last_event_at.replace(tzinfo=timezone.utc)
+        if event_created_at <= last_event_at:
+            webhook_event.status = "ignored_stale"
+            webhook_event.processed_at = datetime.now(timezone.utc)
+            db.commit()
+            logger.info("Razorpay webhook ignored: event_type=%s outcome=stale", event_name)
+            return {"status": "ok", "stale": True}
 
-    org = db.query(Organization).filter(Organization.id == record.organization_id).first()
+    org = (
+        db.query(Organization)
+        .filter(Organization.id == record.organization_id)
+        .with_for_update()
+        .first()
+    )
     if org is None:
         webhook_event.status = "ignored"
         webhook_event.processed_at = datetime.now(timezone.utc)
         db.commit()
         return {"status": "ignored", "reason": "organization_not_found"}
 
-    if event_name == "subscription.activated" or razorpay_status == "active":
+    razorpay_status = subscription.get("status", "")
+    record.status = razorpay_status or record.status
+    record.last_webhook_event_at = event_created_at
+    record.updated_at = datetime.now(timezone.utc)
+
+    if event_name in {"subscription.activated", "subscription.charged", "subscription.resumed"}:
         org.subscription_tier = "Pro"
         org.subscription_status = "active"
         org.trial_ends_at = None
@@ -341,8 +374,15 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
         org.subscription_status = "active"
         org.subscription_expires_at = None
         org.trial_ends_at = None
+    else:
+        webhook_event.status = "ignored"
+        webhook_event.processed_at = datetime.now(timezone.utc)
+        db.commit()
+        logger.info("Razorpay webhook ignored: event_type=%s outcome=unsupported", event_name)
+        return {"status": "ignored"}
 
     webhook_event.status = "processed"
     webhook_event.processed_at = datetime.now(timezone.utc)
     db.commit()
+    logger.info("Razorpay webhook processed: event_type=%s", event_name)
     return {"status": "ok"}

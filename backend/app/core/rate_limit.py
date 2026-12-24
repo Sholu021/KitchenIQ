@@ -42,7 +42,7 @@ def get_auth_email_key(request: Request) -> str:
 
 def get_refresh_token_key(request: Request) -> str:
     """Rate-limit refresh attempts by a one-way fingerprint of the token."""
-    token = request.cookies.get("kitcheniq_refresh")
+    token = None
     if not token:
         body = getattr(request, "_body", b"") or b""
         try:
@@ -51,7 +51,7 @@ def get_refresh_token_key(request: Request) -> str:
             payload = {}
         if not isinstance(payload, dict):
             payload = {}
-        token = payload.get("refresh_token")
+        token = payload.get("refresh_token") or request.cookies.get("kitcheniq_refresh")
 
     if not token:
         return f"{request.url.path}:ip:{get_client_ip(request)}"
