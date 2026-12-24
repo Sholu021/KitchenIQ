@@ -1,0 +1,106 @@
+"""Opt-in, low-cardinality request and SQL timing diagnostics.
+
+Enable with ENABLE_PERF_DIAGNOSTICS=true in a non-production environment.
+No SQL text, bind parameters, cookies, tokens, or request query strings are logged.
+"""
+import contextvars
+import logging
+import os
+from time import perf_counter
+
+logger = logging.getLogger("app.performance_diagnostics")
+
+_request_metrics = contextvars.ContextVar("kitcheniq_request_metrics", default=None)
+
+
+class _SQLTimingRecorder:
+    @staticmethod
+    def before(conn, cursor, statement, parameters, context, executemany):
+        metrics = _request_metrics.get()
+        if metrics is not None:
+            metrics["sql_stack"].append(perf_counter())
+
+    @staticmethod
+    def after(conn, cursor, statement, parameters, context, executemany):
+        metrics = _request_metrics.get()
+        if metrics is None or not metrics["sql_stack"]:
+            return
+        elapsed_ms = (perf_counter() - metrics["sql_stack"].pop()) * 1000
+        metrics["sql_count"] += 1
+        metrics["sql_total_ms"] += elapsed_ms
+        metrics["sql_max_ms"] = max(metrics["sql_max_ms"], elapsed_ms)
+
+    @staticmethod
+    def handle_error(exception_context):
+        """Discard the active timer for a failed cursor execution."""
+        metrics = _request_metrics.get()
+        if metrics is not None and metrics["sql_stack"]:
+            metrics["sql_stack"].pop()
+
+
+record_sql_duration = _SQLTimingRecorder()
+
+
+class PerformanceDiagnosticsMiddleware:
+    """ASGI middleware logging after the final response body is sent."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        enabled = os.getenv("ENABLE_PERF_DIAGNOSTICS", "").strip().lower() == "true"
+        path = scope.get("path", "")
+        if not enabled or path in {"/", "/health"}:
+            await self.app(scope, receive, send)
+            return
+
+        metrics = {
+            "sql_stack": [],
+            "sql_count": 0,
+            "sql_total_ms": 0.0,
+            "sql_max_ms": 0.0,
+        }
+        token = _request_metrics.set(metrics)
+        started = perf_counter()
+        status_code = 500
+        logged = False
+
+        def log_completion():
+            nonlocal logged
+            if logged:
+                return
+            logged = True
+            duration_ms = (perf_counter() - started) * 1000
+            logger.info(
+                "Performance diagnostic: method=%s path=%s status=%s "
+                "duration_ms=%.1f sql_count=%s sql_total_ms=%.1f sql_max_ms=%.1f",
+                scope.get("method", "UNKNOWN"),
+                path,
+                status_code,
+                duration_ms,
+                metrics["sql_count"],
+                metrics["sql_total_ms"],
+                metrics["sql_max_ms"],
+            )
+
+        async def send_with_timing(message):
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = message["status"]
+            await send(message)
+            if (
+                message["type"] == "http.response.body"
+                and not message.get("more_body", False)
+            ):
+                log_completion()
+
+        try:
+            await self.app(scope, receive, send_with_timing)
+        finally:
+            # Covers exceptions and applications that terminate without a final body.
+            log_completion()
+            _request_metrics.reset(token)
