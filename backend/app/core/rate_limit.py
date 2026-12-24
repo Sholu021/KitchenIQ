@@ -10,6 +10,7 @@ from slowapi import Limiter
 from slowapi.util import get_remote_address
 
 from app.core.security import decode_token
+from app.core.postgres_rate_limit import PostgresRateLimitStorage
 
 
 logger = logging.getLogger(__name__)
@@ -126,7 +127,18 @@ def get_refresh_token_key(request: Request) -> str:
 # Render staging and production currently run one instance and one Uvicorn worker.
 # Keep the backend dependency-free for this release; move to shared Redis storage
 # before enabling multiple instances/workers so counters remain consistent.
+def _storage_uri():
+    mode = os.getenv("AUTH_RATE_LIMIT_STORAGE", "memory")
+    if mode == "memory":
+        return "memory://"
+    if mode == "postgres":
+        return "kitcheniq-postgres://"
+    raise RuntimeError("Invalid AUTH_RATE_LIMIT_STORAGE")
+
+
 limiter = Limiter(
     key_func=get_client_ip,
-    storage_uri="memory://",
+    storage_uri=_storage_uri(),
+    swallow_errors=False,
+    in_memory_fallback_enabled=False,
 )
