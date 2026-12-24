@@ -86,15 +86,12 @@ jobs:
 
   dependency-audit-frontend:
     name: Frontend dependency vulnerability audit
-    needs: refresh-frontend-lockfile
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.refresh-frontend-lockfile.outputs.commit_sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
