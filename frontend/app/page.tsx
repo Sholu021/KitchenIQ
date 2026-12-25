@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import Image from 'next/image';
 import { useAuthStore } from '@/store/auth-store';
 import { apiClient } from '@/lib/api-client';
 import {
@@ -38,6 +39,7 @@ export default function Home() {
   // ROI Calculator State
   const [monthlySpend, setMonthlySpend] = useState(25000);
   const [wastePercent, setWastePercent] = useState(18);
+  const [reductionPercent, setReductionPercent] = useState(25);
   const [monthlySavings, setMonthlySavings] = useState(0);
   const [yearlySavings, setYearlySavings] = useState(0);
 
@@ -70,12 +72,12 @@ export default function Home() {
 
   // Calculate Savings
   useEffect(() => {
-    // Standard industry metric: AI inventory reduces waste by an average of 42%
+    // Hypothetical scenario input, not a measured or promised result.
     const currentWaste = monthlySpend * (wastePercent / 100);
-    const savings = currentWaste * 0.42;
+    const savings = currentWaste * (reductionPercent / 100);
     setMonthlySavings(savings);
     setYearlySavings(savings * 12);
-  }, [monthlySpend, wastePercent]);
+  }, [monthlySpend, wastePercent, reductionPercent]);
 
   const toggleFaq = (index: number) => {
     setOpenFaq(openFaq === index ? null : index);
@@ -89,7 +91,7 @@ export default function Home() {
   const faqs = [
     {
       q: "How does KitchenIQ AI separate data for multiple restaurant outlets?",
-      a: "Our architecture is fully multi-tenant. Each restaurant organization owns a separate tenant space scoped by unique organization IDs in the database. Users from Pizza World can never access or query products, recipes, or transactions from Coffee House under any circumstances."
+      a: "KitchenIQ uses organization-scoped data access and role-based authorization. Each restaurant workspace is designed to restrict access to its own authorized users and records."
     },
     {
       q: "What is FEFO, and how does it prevent ingredient waste?",
@@ -97,7 +99,7 @@ export default function Home() {
     },
     {
       q: "Can my kitchen staff record stock levels without access to financials?",
-      a: "Yes! KitchenIQ AI features Role-Based Access Control (RBAC). Staff accounts are authorized only to inspect current inventory levels and submit manual stock movements (STOCK_IN / STOCK_OUT). They cannot edit product unit costs, delete recipes, view overall revenue charts, or draft purchase orders."
+      a: "Yes! KitchenIQ includes role-based access control (RBAC) so an organization owner can manage staff permissions for inventory and financial workflows."
     },
     {
       q: "How does the AI Natural Language Copilot work?",
@@ -105,7 +107,7 @@ export default function Home() {
     },
     {
       q: "What if I don't have an OpenAI API Key?",
-      a: "KitchenIQ AI is fully equipped with an intelligent, data-driven analytical fallback engine. If no OpenAI key is configured, the platform reads your actual database metrics to compile custom health summaries, reorder alerts, and contextual copilot answers. It remains fully functional during testing!"
+      a: "KitchenIQ AI is fully equipped with an intelligent, data-driven analytical fallback engine. If no OpenAI key is configured, the platform reads your actual database metrics to compile custom health summaries, reorder alerts, and contextual copilot answers. Supported data-driven insights are available without an external AI key."
     }
   ];
 
@@ -248,13 +250,13 @@ export default function Home() {
             </h1>
 
             <p className="mt-5 max-w-xl text-base leading-7 text-slate-600 sm:text-lg">
-              KitchenIQ AI analyzes your inventory and sales patterns to help your kitchen predict demand, prevent stockouts, reduce food waste, and reorder smarter.
+              KitchenIQ is subscription-based restaurant operations software for restaurants, cafés and cloud kitchens in India. Manage stock, expiry dates, purchasing, recipes and waste in one online workspace.
             </p>
 
             <div className="mt-5 flex max-w-xl items-start gap-3 rounded-2xl border border-orange-200 bg-gradient-to-br from-orange-50 to-amber-50 px-4 py-3.5">
               <span className="text-xl font-bold text-orange-500">i</span>
               <p className="text-sm leading-6 text-amber-900">
-                Book a free audit and we'll walk through <strong>your own inventory data</strong> with you &mdash; no generic averages, just your kitchen's numbers.
+                Explore the product with sample data, or <Link href="/support" className="font-bold underline">contact KitchenIQ</Link> to discuss your kitchen’s workflow.
               </p>
             </div>
 
@@ -310,108 +312,20 @@ export default function Home() {
             </div>
           </div>
 
-          {/* Dashboard Mockup */}
-          <div className="relative">
-            <div className="absolute -right-3 -top-6 z-20 hidden max-w-[250px] rounded-xl border border-red-100 bg-white p-3 shadow-xl sm:flex sm:items-center sm:gap-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-red-50 text-lg">
-                !
-              </div>
-              <div>
-                <div className="text-xs font-bold text-slate-900">Low Stock Alert</div>
-                <div className="text-[11px] font-semibold leading-4 text-red-500">
-                  Chicken Breast: 3 kg left &mdash; Order now
-                </div>
-              </div>
-            </div>
-
-            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl shadow-slate-900/10">
-              <div className="flex items-center gap-3 border-b border-slate-200 bg-slate-900 px-4 py-3">
-                <div className="flex gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full bg-red-400" />
-                  <span className="h-2.5 w-2.5 rounded-full bg-amber-400" />
-                  <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
-                </div>
-                <div className="text-xs font-semibold text-slate-300">
-                  KitchenIQ &mdash; Live Dashboard (example)
-                </div>
-              </div>
-
-              <div className="space-y-4 bg-slate-50 p-4 sm:p-5">
-                <div className="flex items-center justify-between rounded-xl bg-slate-900 p-4 text-white">
-                  <div>
-                    <div className="text-[11px] font-semibold text-slate-300">Inventory Health</div>
-                    <div className="mt-1 text-2xl font-extrabold">82%</div>
-                  </div>
-                  <div className="text-right">
-                    <div className="text-[11px] text-slate-400">Low Stock</div>
-                    <div className="mt-1 text-sm font-bold text-blue-300">7 items</div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-                  <div className="rounded-xl border border-slate-200 bg-white p-3">
-                    <div className="text-[10px] font-semibold text-slate-400">Waste This Month</div>
-                    <div className="mt-1 text-base font-extrabold text-slate-900">₹18,420</div>
-                    <div className="mt-1 text-[10px] text-slate-400">example figure</div>
-                  </div>
-                  <div className="rounded-xl border border-slate-200 bg-white p-3">
-                    <div className="text-[10px] font-semibold text-slate-400">AI Forecast</div>
-                    <div className="mt-1 text-base font-extrabold text-slate-900">7 days</div>
-                    <div className="mt-1 text-[10px] font-semibold text-emerald-600">ahead</div>
-                  </div>
-                  <div className="col-span-2 rounded-xl border border-slate-200 bg-white p-3 sm:col-span-1">
-                    <div className="text-[10px] font-semibold text-slate-400">Ingredient</div>
-                    <div className="mt-1 text-sm font-extrabold text-slate-900">Tomatoes</div>
-                    <div className="mt-1 text-[10px] text-slate-400">12 kg on hand</div>
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2 rounded-xl border border-red-100 bg-white p-3">
-                    <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-red-500" />
-                    <span className="flex-1 text-[11px] font-medium leading-4 text-slate-600">
-                      Tomatoes: predicted usage 28 kg &mdash; reorder 20 kg within 2 days
-                    </span>
-                    <span className="hidden rounded-full bg-red-50 px-2 py-1 text-[9px] font-bold text-red-600 sm:inline">
-                      AI Forecast
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2 rounded-xl border border-orange-100 bg-white p-3">
-                    <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-orange-500" />
-                    <span className="flex-1 text-[11px] font-medium leading-4 text-slate-600">
-                      Mozzarella expiring in 2 days &mdash; use priority
-                    </span>
-                    <span className="hidden rounded-full bg-orange-50 px-2 py-1 text-[9px] font-bold text-orange-600 sm:inline">
-                      Expiry
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2 rounded-xl border border-emerald-100 bg-white p-3">
-                    <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500" />
-                    <span className="flex-1 text-[11px] font-medium leading-4 text-slate-600">
-                      Olive Oil reorder recommendation sent
-                    </span>
-                    <span className="hidden rounded-full bg-emerald-50 px-2 py-1 text-[9px] font-bold text-emerald-600 sm:inline">
-                      Done
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="absolute -bottom-6 -left-4 z-20 hidden max-w-[270px] rounded-xl border border-blue-100 bg-white p-3 shadow-xl sm:flex sm:items-center sm:gap-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-lg">
-                !
-              </div>
-              <div>
-                <div className="text-xs font-bold text-slate-900">AI Insight</div>
-                <div className="text-[11px] font-semibold leading-4 text-blue-600">
-                  Chicken likely to hit reorder point in 3 days
-                </div>
-              </div>
-            </div>
-          </div>
+          <figure className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl shadow-slate-900/10">
+            <Image
+              src="/product-screenshots/inventory.png"
+              alt="KitchenIQ inventory workspace showing stock quantities, inventory value and expiry tracking"
+              width={1440}
+              height={900}
+              unoptimized
+              priority
+              className="block h-auto w-full"
+            />
+            <figcaption className="border-t border-slate-200 px-4 py-3 text-sm font-medium text-slate-600">
+              KitchenIQ inventory workspace · Product screenshot with sample data
+            </figcaption>
+          </figure>
         </div>
       </section>
 
@@ -479,7 +393,7 @@ export default function Home() {
               <span className="w-3 h-3 rounded-full bg-rose-500/80 inline-block"></span>
               <span className="w-3 h-3 rounded-full bg-amber-500/80 inline-block"></span>
               <span className="w-3 h-3 rounded-full bg-emerald-500/80 inline-block"></span>
-              <span className="text-[11px] text-slate-400 font-mono ml-3">kitcheniq-app.com/dashboard</span>
+              <span className="text-[11px] text-slate-400 font-mono ml-3">KitchenIQ demo workspace</span>
             </div>
             <div className="flex items-center gap-2">
               <span className="text-[10px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">● Illustrative Workspace Preview</span>
@@ -674,10 +588,10 @@ export default function Home() {
                       <h3 className="text-base font-bold text-white flex items-center gap-2">
                         <BarChart3 size={18} className="text-emerald-400" /> Dynamic Recipe Margin Analytics
                       </h3>
-                      <p className="text-xs text-slate-400">Live profit margin calculations recalculated automatically as supplier prices change.</p>
+                      <p className="text-xs text-slate-400">Illustrative food-cost and gross-margin calculations, before operating expenses.</p>
                     </div>
                     <span className="text-xs bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-bold px-2.5 py-1 rounded-lg">
-                      Avg Profit Margin: 72.4%
+                      Example gross margins
                     </span>
                   </div>
 
@@ -692,7 +606,7 @@ export default function Home() {
                       </div>
                       <div className="pt-2 border-t border-slate-800 flex justify-between text-[11px]">
                         <span className="text-slate-400">Raw Cost: ₹392</span>
-                        <span className="text-emerald-400 font-bold">Profit: ₹1,258</span>
+                        <span className="text-emerald-400 font-bold">Gross margin: ₹1,258</span>
                       </div>
                     </div>
 
@@ -706,7 +620,7 @@ export default function Home() {
                       </div>
                       <div className="pt-2 border-t border-slate-800 flex justify-between text-[11px]">
                         <span className="text-slate-400">Raw Cost: ₹781</span>
-                        <span className="text-amber-400 font-bold">Profit: ₹1,419</span>
+                        <span className="text-amber-400 font-bold">Gross margin: ₹1,419</span>
                       </div>
                     </div>
                   </div>
@@ -717,7 +631,7 @@ export default function Home() {
               <div className="p-3 bg-slate-900/60 border border-slate-800 rounded-xl flex items-center justify-between text-xs text-slate-400">
                 <div className="flex items-center gap-2">
                   <Zap size={14} className="text-amber-400" />
-                  <span>Click <strong>Instant Demo Login</strong> above to open this live dashboard in real mode.</span>
+                  <span>Open the interactive demo to explore the actual software using sample data.</span>
                 </div>
                 <button
                   onClick={handleSeeDemo}
@@ -731,6 +645,17 @@ export default function Home() {
             </div>
           </div>
         </div>
+      </section>
+
+      <section id="product-screenshots" className="mx-auto w-full max-w-6xl px-6 pb-16">
+        <div className="mb-6 text-center">
+          <h2 className="text-2xl font-bold text-white sm:text-3xl">See the actual KitchenIQ product</h2>
+          <p className="mt-2 text-sm text-slate-300">Screenshots of the software using sample data, not customer results.</p>
+        </div>
+        <figure className="mx-auto max-w-4xl overflow-hidden rounded-2xl border border-slate-700 bg-white">
+          <Image src="/product-screenshots/recipes.png" alt="KitchenIQ recipe book showing dish ingredients and computed costs" width={1440} height={900} unoptimized className="block w-full h-auto" />
+          <figcaption className="px-4 py-3 text-sm text-slate-700">Recipe Book &amp; Margins · Review ingredient costs and recipe information.</figcaption>
+        </figure>
       </section>
 
       {/* --- BENTO GRID FEATURES SHOWCASE --- */}
@@ -756,7 +681,7 @@ export default function Home() {
               </div>
               <h3 className="text-xl font-extrabold text-white">Multi-Tenant Data Isolation &amp; RBAC</h3>
               <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
-                Enterprise multi-tenant database design ensuring absolute organization scoping. Kitchen staff log daily counts without seeing financial reports or recipe margins, protecting your trade secrets.
+                Organization-scoped access and role permissions help teams manage daily stock counts and control access to financial information.
               </p>
             </div>
             <div className="flex flex-wrap gap-2 pt-2">
@@ -773,11 +698,11 @@ export default function Home() {
               </div>
               <h3 className="text-xl font-extrabold text-white">FEFO Expiry Warnings</h3>
               <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
-                First-Expiring-First-Out batch tracking alerts kitchen prep teams to use short shelf-life items first, eliminating costly spoilage.
+                First-Expiring-First-Out batch tracking helps kitchen teams prioritize ingredients nearing their expiry dates.
               </p>
             </div>
             <span className="text-rose-400 text-xs font-bold flex items-center gap-1">
-              Eliminate Spoilage Waste <ArrowRight size={14} />
+              Prioritize Expiring Ingredients <ArrowRight size={14} />
             </span>
           </div>
 
@@ -828,9 +753,7 @@ export default function Home() {
               Every Smarter Order Protects Your Margin
             </h2>
             <p className="mt-4 text-sm leading-7 text-slate-500 sm:text-base">
-              We won&apos;t invent an average savings number for your kitchen.
-              Every kitchen&apos;s inventory, purchasing, and sales patterns are different.
-              Here&apos;s what KitchenIQ is built to move, directionally.
+              Every kitchen has different inventory, purchasing and sales patterns. KitchenIQ helps you track the operational measures that matter to your business.
             </p>
           </div>
 
@@ -877,9 +800,7 @@ export default function Home() {
           </div>
 
           <p className="mx-auto mt-7 max-w-2xl text-center text-xs leading-6 text-slate-500 sm:text-sm">
-            Your actual results will depend on your kitchen&apos;s inventory,
-            purchasing, and sales patterns. A free audit can estimate what this
-            might look like for your specific kitchen.
+            Actual results vary with your inventory, purchasing, sales patterns and how the software is used.
           </p>
         </div>
       </section>
@@ -896,7 +817,7 @@ export default function Home() {
 
           <h2 className="text-3xl sm:text-4xl font-black text-white tracking-tight mb-2">Calculate Your Kitchen Savings</h2>
           <p className="text-xs sm:text-sm text-slate-400 mb-8 max-w-xl">
-            Select a quick profile preset or adjust the sliders to estimate how much food waste money KitchenIQ AI recovers for your kitchen.
+            Use your own spending, waste rate and hypothetical reduction target to explore a planning scenario.
           </p>
 
           {/* Presets */}
@@ -982,9 +903,17 @@ export default function Home() {
                 </div>
               </div>
 
-              <div className="p-4 bg-slate-900/50 rounded-xl border border-slate-800 text-xs text-slate-400 leading-relaxed">
-                <strong className="text-slate-200">Illustrative Estimate Note:</strong> Savings calculations use an estimated 42% reduction factor for illustration. Actual kitchen results vary based on operational volume, waste tracking discipline, and menu items.
+              <div className="space-y-3">
+                <label htmlFor="reduction-target" className="flex items-center justify-between text-sm font-semibold text-slate-300">
+                  Assumed waste reduction <span>{reductionPercent}%</span>
+                </label>
+                <input id="reduction-target" type="range" min="0" max="50" step="5" value={reductionPercent}
+                  onChange={(e) => setReductionPercent(Number(e.target.value))}
+                  className="w-full accent-emerald-500" />
               </div>
+              <p className="p-4 bg-slate-900/50 rounded-xl border border-slate-800 text-xs text-slate-400 leading-relaxed">
+                This calculator illustrates a user-selected scenario, not measured savings or a guarantee. It excludes subscription fees and other costs.
+              </p>
 
             </div>
 
@@ -1013,7 +942,7 @@ export default function Home() {
                   href="/register"
                   className="w-full py-3.5 px-6 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-bold text-xs rounded-xl transition-all flex items-center justify-center gap-2 hover:shadow-[0_0_20px_rgba(245,158,11,0.3)] cursor-pointer"
                 >
-                  Explore ₹{Math.round(yearlySavings).toLocaleString()} Potential Annual Savings <ArrowRight size={15} />
+                  Explore KitchenIQ for Your Kitchen <ArrowRight size={15} />
                 </Link>
               </div>
             </div>
@@ -1022,7 +951,7 @@ export default function Home() {
         </div>
       </section>
       {/* --- PRICING SECTION --- */}
-      <section id="pricing" className="py-20 px-6 max-w-6xl mx-auto w-full z-10 border-t border-slate-200">
+      <section id="pricing" className="py-20 px-6 max-w-6xl mx-auto w-full z-10 border-t border-slate-200 rounded-3xl bg-slate-50">
         <div className="text-center mb-12 space-y-4">
           <p className="text-sm font-semibold uppercase tracking-widest text-emerald-600">Simple, transparent pricing</p>
           <h2 className="text-4xl md:text-5xl font-bold tracking-tight text-slate-900">One plan. Everything your kitchen needs.</h2>
@@ -1061,8 +990,8 @@ export default function Home() {
 
             <div className="text-center mb-7">
               <h3 className="text-2xl font-bold text-slate-900">Pro</h3>
-              <p className="mt-2 text-sm text-slate-500">
-                Complete inventory, purchasing, production, analytics, and AI intelligence for your kitchen.
+              <p className="mt-2 text-sm text-slate-600">
+                Digital subscription to KitchenIQ Pro, including inventory, purchasing, production and analytics.
               </p>
             </div>
 
@@ -1110,9 +1039,12 @@ export default function Home() {
             >
               Start 14-Day Free Trial
             </a>
-            <p className="mt-3 text-center text-xs text-slate-400">
-              Cancel anytime. See our refund and cancellation policy before subscribing.
-            </p>
+            <div className="mt-5 space-y-2 border-t border-slate-200 pt-4 text-center text-sm text-slate-600">
+              <p>Monthly plan: ₹2,999/month. Annual plan: ₹28,788 billed yearly.</p>
+              <p>Access is provided online through your KitchenIQ account. No physical products are shipped.</p>
+              <p>Paid checkout is subject to payment-provider approval. Start with a free trial.</p>
+              <p><Link href="/refund-cancellation" className="font-semibold text-emerald-700 underline">Refund and cancellation policy</Link> · <Link href="/terms" className="font-semibold text-emerald-700 underline">Terms</Link> · <Link href="/support" className="font-semibold text-emerald-700 underline">Contact support</Link></p>
+            </div>
           </div>
         </div>
       </section>
@@ -1175,7 +1107,7 @@ export default function Home() {
               Ready To Control Your Kitchen Margins?
             </h2>
             <p className="text-xs sm:text-sm text-slate-300 max-w-xl mx-auto leading-relaxed">
-              Join forward-thinking restaurants, cafés, and cloud kitchens using KitchenIQ AI to eliminate food waste and protect bottom-line profits.
+              Explore KitchenIQ for your restaurant, café or cloud kitchen. Start with a trial and see how the software fits your workflows.
             </p>
 
             <div className="pt-4 flex flex-col sm:flex-row gap-4 justify-center items-center">
@@ -1196,7 +1128,7 @@ export default function Home() {
             </div>
 
             <div className="pt-2 text-[11px] text-slate-500 font-medium">
-              No credit card required • Instant 2-minute setup • Full access to demo mode
+              No credit card required for the trial • Explore the demo with sample data
             </div>
           </div>
         </div>
@@ -1228,13 +1160,10 @@ export default function Home() {
             <Link href="/terms" className="hover:text-amber-400 transition-colors">Terms</Link>
             <Link href="/privacy" className="hover:text-amber-400 transition-colors">Privacy</Link>
             <Link href="/refund-cancellation" className="hover:text-amber-400 transition-colors">Refunds</Link>
-            <Link href="/support" className="hover:text-amber-400 transition-colors">Support</Link>
+            <Link href="/support" className="hover:text-amber-400 transition-colors">Contact &amp; Support</Link>
           </div>
 
           <div className="flex items-center gap-4 text-[11px] text-slate-500 font-mono">
-            <span className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-500"></span> All Systems Normal
-            </span>
             <span>&copy; {new Date().getFullYear()} KitchenIQ AI.</span>
           </div>
         </div>
