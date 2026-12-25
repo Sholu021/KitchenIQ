@@ -211,10 +211,8 @@ def test_create_subscription_reuses_created_checkout(
     )
 
     assert first.status_code == 200, first.text
-    assert second.status_code == 200, second.text
+    assert second.status_code == 409, second.text
     assert first.json()["subscription_id"] == "sub_created_once"
-    assert second.json()["subscription_id"] == "sub_created_once"
-    assert second.json()["billing_cycle"] == "monthly"
     assert len(calls) == 1
     records = (
         db.query(BillingSubscription)

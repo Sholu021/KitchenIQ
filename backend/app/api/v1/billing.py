@@ -99,6 +99,8 @@ def create_subscription(
         .first()
     )
     if existing:
+        if existing.billing_cycle != req.billing_cycle:
+            raise HTTPException(status_code=409, detail="An existing checkout uses a different billing cycle")
         return {
             "key_id": key_id,
             "subscription_id": existing.razorpay_subscription_id,
