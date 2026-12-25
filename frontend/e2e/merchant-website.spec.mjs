@@ -48,6 +48,10 @@ for (const [path, heading] of [
     await page.goto(path);
     await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: /Back to KitchenIQ/ })).toHaveAttribute('href', '/');
+    const support = page.getByRole('link', { name: /sholuraj77@gmail\.com/ });
+    await expect(support).toBeVisible();
+    await expect(support).toHaveAttribute('href', 'mailto:sholuraj77@gmail.com');
+
   });
 }
 
