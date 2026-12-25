@@ -91,6 +91,9 @@ export default function SettingsPage() {
 
     try {
       const data = await createSubscriptionMutation.mutateAsync(billingCycle);
+      if (data.billing_cycle !== billingCycle) {
+        throw new Error('Existing checkout uses a different billing cycle. Contact support before proceeding.');
+      }
 
       const loadRazorpay = () =>
         new Promise<void>((resolve, reject) => {
@@ -112,7 +115,7 @@ export default function SettingsPage() {
         key: data.key_id,
         subscription_id: data.subscription_id,
         name: 'KitchenIQ AI',
-        description: `KitchenIQ Pro ${billingCycle === 'annual' ? 'Annual' : 'Monthly'} Plan`,
+        description: `KitchenIQ Pro ${data.billing_cycle === 'annual' ? 'Annual' : 'Monthly'} Plan`,
         prefill: {
           name: userName || '',
         },
