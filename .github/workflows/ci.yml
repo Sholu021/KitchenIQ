@@ -35,11 +35,13 @@ jobs:
       DATABASE_URL: sqlite:///./ci.db
       TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/kitcheniq_test
       JWT_SECRET: ci-only-test-secret-key-with-32-bytes-minimum
-      RAZORPAY_KEY_ID: ci-test-key
+      BILLING_MODE: disabled
+      BILLING_ENVIRONMENT: ci
+      RAZORPAY_KEY_ID: rzp_test_cikey
       RAZORPAY_KEY_SECRET: ci-test-secret
       RAZORPAY_WEBHOOK_SECRET: ci-test-webhook-secret
-      RAZORPAY_PLAN_ID_MONTHLY: ci-monthly
-      RAZORPAY_PLAN_ID_ANNUAL: ci-annual
+      RAZORPAY_PLAN_ID_MONTHLY: plan_ci_monthly
+      RAZORPAY_PLAN_ID_ANNUAL: plan_ci_annual
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -56,6 +58,8 @@ jobs:
 
   frontend:
     name: Frontend build and browser smoke tests
+    env:
+      NEXT_PUBLIC_BILLING_MODE: test
     runs-on: ubuntu-24.04
     defaults:
       run:

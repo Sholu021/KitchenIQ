@@ -19,12 +19,13 @@ import {
 
 export default function SettingsPage() {
   const queryClient = useQueryClient();
+  const frontendBillingMode = process.env.NEXT_PUBLIC_BILLING_MODE;
   const userName = useAuthStore((state) => state.userName);
   const role = useAuthStore((state) => state.role);
   const organizationId = useAuthStore((state) => state.organizationId);
 
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
-  const [selectedUpgradeTier, setSelectedUpgradeTier] = useState('');
+  const [pendingVerification, setPendingVerification] = useState<{ razorpay_payment_id: string; razorpay_subscription_id: string; razorpay_signature: string } | null>(null);
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('annual');
 
@@ -40,7 +41,7 @@ export default function SettingsPage() {
   // 2. Live Razorpay subscription checkout
   const createSubscriptionMutation = useMutation({
     mutationFn: async (billing_cycle: 'monthly' | 'annual') => {
-      const res = await apiClient.post('/billing/subscriptions', { billing_cycle });
+      const res = await apiClient.post('/billing/subscriptions', { billing_cycle, billing_mode: frontendBillingMode });
       return res.data;
     },
     onError: (err: any) => {
@@ -58,26 +59,30 @@ export default function SettingsPage() {
       const res = await apiClient.post('/billing/subscriptions/verify', payload);
       return res.data;
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['org-details'] });
       queryClient.invalidateQueries({ queryKey: ['org-details-layout'] });
       queryClient.invalidateQueries({ queryKey: ['ai-insights'] });
       setPaymentModalOpen(false);
       setIsProcessingPayment(false);
-      alert('KitchenIQ Pro is now active.');
+      if (data.status === 'active' && data.tier === 'Pro') setPendingVerification(null);
+      alert(data.status === 'active' && data.tier === 'Pro' ? 'KitchenIQ Pro is now active.' : 'Payment authorization received. Access will update once the subscription charge is verified. Do not pay again.');
     },
     onError: (err: any) => {
-      alert(err.response?.data?.detail || 'Payment verification failed.');
+      alert(err.response?.data?.detail || 'Payment could not be verified yet. Do not pay again; check billing status or contact support.');
       setIsProcessingPayment(false);
     }
   });
 
-  const handleStartUpgrade = (tier: string) => {
+  const handleStartUpgrade = () => {
     if (role !== 'Owner') {
       alert('Subscription billing management is restricted to the Organization Owner.');
       return;
     }
-    setSelectedUpgradeTier(tier);
+    if (pendingVerification) {
+      alert('A payment is awaiting verification. Recheck it before starting a new checkout.');
+      return;
+    }
     setPaymentModalOpen(true);
   };
 
@@ -87,12 +92,16 @@ export default function SettingsPage() {
       return;
     }
 
+    if (frontendBillingMode !== 'test' && frontendBillingMode !== 'live') {
+      alert('Billing is currently unavailable.');
+      return;
+    }
     setIsProcessingPayment(true);
 
     try {
       const data = await createSubscriptionMutation.mutateAsync(billingCycle);
-      if (data.billing_cycle !== billingCycle) {
-        throw new Error('Existing checkout uses a different billing cycle. Contact support before proceeding.');
+      if (data.billing_cycle !== billingCycle || data.currency !== 'INR' || data.amount_paise !== (billingCycle === 'annual' ? 2878800 : 299900)) {
+        throw new Error('Checkout details do not match the selected plan. Contact support before proceeding.');
       }
 
       const loadRazorpay = () =>
@@ -108,13 +117,15 @@ export default function SettingsPage() {
           document.body.appendChild(script);
         });
 
+      if (!['test', 'live'].includes(data.billing_mode) || !data.key_id?.startsWith(`rzp_${data.billing_mode}_`)) throw new Error('Billing is unavailable.');
+      if (data.billing_mode !== frontendBillingMode) throw new Error('Checkout environment mismatch.');
       await loadRazorpay();
 
       const Razorpay = (window as any).Razorpay;
       const checkout = new Razorpay({
         key: data.key_id,
         subscription_id: data.subscription_id,
-        name: 'KitchenIQ AI',
+        name: data.billing_mode === 'test' ? 'KitchenIQ AI (TEST MODE)' : 'KitchenIQ AI',
         description: `KitchenIQ Pro ${data.billing_cycle === 'annual' ? 'Annual' : 'Monthly'} Plan`,
         prefill: {
           name: userName || '',
@@ -127,6 +138,7 @@ export default function SettingsPage() {
           razorpay_subscription_id: string;
           razorpay_signature: string;
         }) => {
+          setPendingVerification(response);
           verifyPaymentMutation.mutate(response);
         },
         modal: {
@@ -137,7 +149,7 @@ export default function SettingsPage() {
       checkout.open();
     } catch (error) {
       setIsProcessingPayment(false);
-      alert(error instanceof Error ? error.message : 'Unable to start Razorpay checkout.');
+      if (!(error as any)?.response) alert(error instanceof Error ? error.message : 'Unable to start Razorpay checkout.');
     }
   };
 
@@ -146,10 +158,14 @@ export default function SettingsPage() {
       alert('Subscription billing management is restricted to the Organization Owner.');
       return;
     }
+    if (frontendBillingMode !== 'test' && frontendBillingMode !== 'live') {
+      alert('Billing is currently unavailable.');
+      return;
+    }
     if (confirm('Cancel Pro auto-renewal? Your Pro access will remain active through the current billing cycle.')) {
       const cancelSubscription = async () => {
         try {
-          await apiClient.post('/billing/subscriptions/cancel');
+          await apiClient.post('/billing/subscriptions/cancel', { billing_mode: frontendBillingMode });
           await queryClient.invalidateQueries({ queryKey: ['org-details'] });
           await queryClient.invalidateQueries({ queryKey: ['org-details-layout'] });
           alert('Auto-renewal cancellation requested. Pro access remains active through the current billing cycle.');
@@ -233,7 +249,7 @@ export default function SettingsPage() {
                   <span className="font-bold text-slate-400 block text-[10px] uppercase tracking-widest">Current Tier Plan</span>
                   <span className="text-base font-extrabold text-slate-900 block mt-0.5">{orgDetails.subscription_tier} Tier</span>
                 </div>
-                {orgDetails.subscription_tier !== 'Free' && (
+                {orgDetails.subscription_tier !== 'Free' && orgDetails.subscription_status !== 'trialing' && (
                   <button
                     onClick={handleDowngradeToFree}
                     disabled={role !== 'Owner'}
@@ -244,7 +260,7 @@ export default function SettingsPage() {
                 )}
               </div>
 
-              {orgDetails.subscription_tier === 'Free' && (
+              {(orgDetails.subscription_tier === 'Free' || orgDetails.subscription_status === 'trialing') && (
                 <div className="p-4 bg-slate-50/50 border border-slate-200 rounded-xl space-y-4 shadow-inner">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                     <span className="font-bold text-slate-800 text-xs">Select Pricing Plan:</span>
@@ -288,7 +304,7 @@ export default function SettingsPage() {
                       </span>
                     </div>
                     <button
-                      onClick={() => handleStartUpgrade('Pro')}
+                      onClick={handleStartUpgrade}
                       disabled={role !== 'Owner'}
                       className="py-2.5 px-4 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-white font-bold rounded-xl text-xs cursor-pointer flex items-center gap-1.5 transition-all shadow-md shadow-emerald-500/10"
                     >
@@ -298,6 +314,14 @@ export default function SettingsPage() {
                 </div>
               )}
 
+              {pendingVerification && (
+                <div role="status" className="p-3 rounded-xl border border-amber-200 bg-amber-50 text-amber-900">
+                  Payment verification is pending. Do not pay again.
+                  <button type="button" disabled={verifyPaymentMutation.isPending}
+                    onClick={() => verifyPaymentMutation.mutate(pendingVerification)}
+                    className="ml-3 underline font-bold disabled:opacity-50">Recheck payment</button>
+                </div>
+              )}
               {/* Quotas list */}
               <div className="space-y-3">
                 <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Usage Limits Matrix</span>
