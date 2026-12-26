@@ -369,41 +369,45 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
         return result
 
     if name in {"refund.processed", "payment.refunded"}:
-        payment_id = _entity(event, "refund").get("payment_id") or _entity(event, "payment").get("id")
-        if not _valid_id(payment_id, "pay"):
-            raise HTTPException(400, "Invalid refund payment")
-        ledger = db.query(BillingPayment).filter_by(
-            billing_mode=cfg.mode, provider_payment_id=payment_id,
-        ).first()
-        if ledger is None:
-            # A charge may still be committing. Leave this event retryable.
-            raise HTTPException(503, "Refund reconciliation pending.")
-        target = db.query(BillingSubscription).filter_by(id=ledger.subscription_id, billing_mode=cfg.mode).one()
-        org = _lock_org(db, target.organization_id)
-        db.refresh(ledger)
-        db.refresh(target)
-        if ledger.refunded_at is not None:
-            return finish("processed", {"status": "ok", "duplicate": True})
-        payment = _provider(cfg, "GET", f"/payments/{payment_id}")
-        amount = payment.get("amount_refunded")
-        if not (
-            payment.get("id") == payment_id and payment.get("invoice_id") == ledger.provider_invoice_id
-            and payment.get("amount") == ledger.amount_paise and payment.get("currency") == ledger.currency
-            and type(amount) is int and 0 < amount <= ledger.amount_paise
-        ):
-            raise HTTPException(503, "Refund reconciliation pending.")
-        if amount < ledger.amount_paise:
-            return finish("partial_refund", {"status": "review"})
-        if payment.get("status") != "refunded" or payment.get("refund_status") != "full":
-            raise HTTPException(503, "Refund reconciliation pending.")
-        ledger.refunded_at = datetime.now(timezone.utc)
-        if target.payment_id == payment_id:
-            target.paid_through = None
-            current = latest_subscription(db, org.id, cfg.mode)
-            if current and current.id == target.id:
-                current.paid_through = None
-                sync_entitlement(org, current)
-        return finish("refunded", {"status": "ok"})
+        try:
+            payment_id = _entity(event, "refund").get("payment_id") or _entity(event, "payment").get("id")
+            if not _valid_id(payment_id, "pay"):
+                raise HTTPException(400, "Invalid refund payment")
+            ledger = db.query(BillingPayment).filter_by(
+                billing_mode=cfg.mode, provider_payment_id=payment_id,
+            ).first()
+            if ledger is None:
+                # A charge may still be committing. Leave this event retryable.
+                raise HTTPException(503, "Refund reconciliation pending.")
+            target = db.query(BillingSubscription).filter_by(id=ledger.subscription_id, billing_mode=cfg.mode).one()
+            org = _lock_org(db, target.organization_id)
+            db.refresh(ledger)
+            db.refresh(target)
+            if ledger.refunded_at is not None:
+                return finish("processed", {"status": "ok", "duplicate": True})
+            payment = _provider(cfg, "GET", f"/payments/{payment_id}")
+            amount = payment.get("amount_refunded")
+            if not (
+                payment.get("id") == payment_id and payment.get("invoice_id") == ledger.provider_invoice_id
+                and payment.get("amount") == ledger.amount_paise and payment.get("currency") == ledger.currency
+                and type(amount) is int and 0 < amount <= ledger.amount_paise
+            ):
+                raise HTTPException(503, "Refund reconciliation pending.")
+            if amount < ledger.amount_paise:
+                return finish("partial_refund", {"status": "review"})
+            if payment.get("status") != "refunded" or payment.get("refund_status") != "full":
+                raise HTTPException(503, "Refund reconciliation pending.")
+            ledger.refunded_at = datetime.now(timezone.utc)
+            if target.payment_id == payment_id:
+                target.paid_through = None
+                current = latest_subscription(db, org.id, cfg.mode)
+                if current and current.id == target.id:
+                    current.paid_through = None
+                    sync_entitlement(org, current)
+            return finish("refunded", {"status": "ok"})
+        except Exception:
+            db.rollback()
+            raise
 
     if name not in EVENTS or not sub_id:
         return finish("ignored", {"status": "ignored"})

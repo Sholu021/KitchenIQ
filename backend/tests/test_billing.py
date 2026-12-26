@@ -337,7 +337,7 @@ def test_delayed_charge_preserves_watermark(client, db, managed, provider):
 
 def refund_event(client, event_id="evt_refund"):
     body = json.dumps({"event": "refund.processed", "created_at": int(datetime.now(timezone.utc).timestamp()),
-                       "payload": {"refund": {"entity": {"payment_id": "pay_test"}}}}).encode()
+                       "payload": {"refund": {"entity": {"id": "rfnd_" + event_id, "payment_id": "pay_test"}}}}).encode()
     return webhook(client, "refund.processed", body=body, event_id=event_id)
 
 
@@ -345,6 +345,7 @@ def test_refund_retry_partial_full_and_replay(client, db, managed, provider):
     headers = login(client)
     assert verify(client, headers).status_code == 200
     assert refund_event(client).status_code == 503
+    assert db.query(BillingWebhookEvent).filter_by(event_id="test:evt_refund").count() == 0
     provider["payment"].update(amount_refunded=100, refund_status="partial")
     assert refund_event(client).json()["status"] == "review"
     assert org_for(db, managed).subscription_tier == "Pro"
