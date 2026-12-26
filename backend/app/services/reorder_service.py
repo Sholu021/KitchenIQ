@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.models.models import (
     Product,
+    Recipe,
     RecipeIngredient,
     Sale,
     SaleItem,
@@ -35,7 +36,8 @@ def smart_reorder(
                 func.coalesce(
                     func.sum(
                         RecipeIngredient.quantity_required *
-                        SaleItem.quantity
+                        SaleItem.quantity /
+                        func.nullif(Recipe.yield_quantity, 0)
                     ),
                     0,
                 )
@@ -45,11 +47,16 @@ def smart_reorder(
                 SaleItem.recipe_id == RecipeIngredient.recipe_id,
             )
             .join(
+                Recipe,
+                Recipe.id == RecipeIngredient.recipe_id,
+            )
+            .join(
                 Sale,
                 Sale.id == SaleItem.sale_id,
             )
             .filter(
                 Sale.organization_id == organization_id,
+                Recipe.organization_id == organization_id,
                 RecipeIngredient.product_id == product.id,
                 Sale.sale_date >= last_30,
             )
