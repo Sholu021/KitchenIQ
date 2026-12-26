@@ -93,4 +93,5 @@ class BillingPayment(Base):
     amount_paise: Mapped[int] = mapped_column(Integer, nullable=False)
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
     paid_through: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    refunded_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

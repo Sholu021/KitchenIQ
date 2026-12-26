@@ -40,3 +40,18 @@ Reference: [Razorpay subscriptions workflow](https://razorpay.com/docs/my/paymen
 2. Reverify separate staging database, test credentials and webhook before any approved staging exercise.
 3. Verify actual provider payloads for each payment method, renewal, cancellation and authorization-only payment; define refund/reconciliation policy.
 4. Obtain merchant approval and explicit approval of production rollout. Keep paid onboarding disabled until then.
+
+## Draft rollout and rollback
+
+The migration blocks existing non-trial Pro accounts before schema changes. Stop and reconcile
+each against independently verified merchant, mode, subscription, invoice and charge records.
+Prepare a separately reviewed import if any exist. Never clear tiers to bypass the guard.
+Rehearse on disposable PostgreSQL with synthetic rows. Require a verified restore before release.
+On rollback suspend checkout and webhook processing, preserve the schema and ledger, and
+restore only a compatible application with billing disabled. Reconcile pending events before resuming.
+Do not run a destructive downgrade.
+
+In isolated staging verify refund.processed and payment.refunded with provider-shaped samples.
+A confirmed full refund removes access from the matching current payment. Partial refunds
+are flagged for review without shortening access. Reconcile unknown payments and exhausted
+retries manually. Confirm commercial policy, disputes and live payload compatibility before launch.

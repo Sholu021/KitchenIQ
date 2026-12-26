@@ -163,7 +163,7 @@ def _record_charge(db, org, record, payment_id, charge):
     )
     if existing:
         if (
-            existing.subscription_id != record.id or existing.provider_payment_id != payment_id
+            existing.refunded_at is not None or existing.subscription_id != record.id or existing.provider_payment_id != payment_id
             or existing.provider_invoice_id != invoice_id or utc(existing.paid_through) != end
         ):
             raise HTTPException(409, "Payment requires reconciliation.")
@@ -368,6 +368,43 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
         db.commit()
         return result
 
+    if name in {"refund.processed", "payment.refunded"}:
+        payment_id = _entity(event, "refund").get("payment_id") or _entity(event, "payment").get("id")
+        if not _valid_id(payment_id, "pay"):
+            raise HTTPException(400, "Invalid refund payment")
+        ledger = db.query(BillingPayment).filter_by(
+            billing_mode=cfg.mode, provider_payment_id=payment_id,
+        ).first()
+        if ledger is None:
+            # A charge may still be committing. Leave this event retryable.
+            raise HTTPException(503, "Refund reconciliation pending.")
+        target = db.query(BillingSubscription).filter_by(id=ledger.subscription_id, billing_mode=cfg.mode).one()
+        org = _lock_org(db, target.organization_id)
+        db.refresh(ledger)
+        db.refresh(target)
+        if ledger.refunded_at is not None:
+            return finish("processed", {"status": "ok", "duplicate": True})
+        payment = _provider(cfg, "GET", f"/payments/{payment_id}")
+        amount = payment.get("amount_refunded")
+        if not (
+            payment.get("id") == payment_id and payment.get("invoice_id") == ledger.provider_invoice_id
+            and payment.get("amount") == ledger.amount_paise and payment.get("currency") == ledger.currency
+            and type(amount) is int and 0 < amount <= ledger.amount_paise
+        ):
+            raise HTTPException(503, "Refund reconciliation pending.")
+        if amount < ledger.amount_paise:
+            return finish("partial_refund", {"status": "review"})
+        if payment.get("status") != "refunded" or payment.get("refund_status") != "full":
+            raise HTTPException(503, "Refund reconciliation pending.")
+        ledger.refunded_at = datetime.now(timezone.utc)
+        if target.payment_id == payment_id:
+            target.paid_through = None
+            current = latest_subscription(db, org.id, cfg.mode)
+            if current and current.id == target.id:
+                current.paid_through = None
+                sync_entitlement(org, current)
+        return finish("refunded", {"status": "ok"})
+
     if name not in EVENTS or not sub_id:
         return finish("ignored", {"status": "ignored"})
     target = db.query(BillingSubscription).filter_by(razorpay_subscription_id=sub_id, billing_mode=cfg.mode).first()
@@ -377,7 +414,8 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
     record = latest_subscription(db, org.id, cfg.mode)
     if record is None or record.id != target.id:
         return finish("ignored_stale", {"status": "ok", "stale": True})
-    if record.last_webhook_event_at and event_time < utc(record.last_webhook_event_at):
+    delayed = record.last_webhook_event_at and event_time < utc(record.last_webhook_event_at)
+    if delayed and name != "subscription.charged":
         return finish("ignored_stale", {"status": "ok", "stale": True})
     # Never derive entitlement from a signed event alone. Fetch current provider records.
     try:
@@ -389,6 +427,8 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
             raise HTTPException(503, "Payment reconciliation pending.")
         if charge:
             _record_charge(db, org, record, payment_id, charge)
+            if delayed:
+                return finish("processed", {"status": "ok", "delayed": True})
         else:
             sync_entitlement(org, record)
         if record.status != "cancelled_pending" or sub["status"] in {"cancelled", "completed", "expired"}:

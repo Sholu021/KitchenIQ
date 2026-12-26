@@ -322,3 +322,62 @@ def test_new_verified_invoice_extends_entitlement_once(client, db, managed, prov
     assert db.query(BillingPayment).count() == 2
     assert verify(client, headers, payment_id="pay_renewal").status_code == 200
     assert db.query(BillingPayment).count() == 2
+
+
+def test_delayed_charge_preserves_watermark(client, db, managed, provider):
+    now = int(datetime.now(timezone.utc).timestamp())
+    assert webhook(client, "subscription.activated", at=now).status_code == 200
+    watermark = managed.last_webhook_event_at
+    result = webhook(client, "subscription.charged", payment=True, at=now - 10, event_id="evt_late")
+    assert result.json()["delayed"]
+    assert org_for(db, managed).subscription_tier == "Pro"
+    assert managed.last_webhook_event_at == watermark
+    assert db.query(BillingPayment).count() == 1
+
+
+def refund_event(client, event_id="evt_refund"):
+    body = json.dumps({"event": "refund.processed", "created_at": int(datetime.now(timezone.utc).timestamp()),
+                       "payload": {"refund": {"entity": {"payment_id": "pay_test"}}}}).encode()
+    return webhook(client, "refund.processed", body=body, event_id=event_id)
+
+
+def test_refund_retry_partial_full_and_replay(client, db, managed, provider):
+    headers = login(client)
+    assert verify(client, headers).status_code == 200
+    assert refund_event(client).status_code == 503
+    provider["payment"].update(amount_refunded=100, refund_status="partial")
+    assert refund_event(client).json()["status"] == "review"
+    assert org_for(db, managed).subscription_tier == "Pro"
+    provider["payment"].update(status="refunded", amount_refunded=299900, refund_status="full")
+    assert refund_event(client, "evt_full").status_code == 200
+    assert org_for(db, managed).subscription_tier == "Free"
+    assert db.query(BillingPayment).one().refunded_at
+    provider["payment"].update(status="captured", amount_refunded=0, refund_status=None)
+    assert verify(client, headers).status_code == 409
+    assert org_for(db, managed).subscription_tier == "Free"
+
+
+def test_refund_of_previous_invoice_keeps_renewal(client, db, managed, provider):
+    headers = login(client)
+    assert verify(client, headers).status_code == 200
+    old = provider["payment"].copy()
+    end = provider["sub"]["current_end"] + 86400
+    provider["sub"].update(current_end=end, paid_count=2)
+    provider["payment"].update(id="pay_new", invoice_id="inv_new")
+    provider["invoice"].update(id="inv_new", payment_id="pay_new", billing_end=end)
+    assert verify(client, headers, payment_id="pay_new").status_code == 200
+    provider["payment"].update(old, status="refunded", amount_refunded=299900, refund_status="full")
+    assert refund_event(client).status_code == 200
+    assert org_for(db, managed).subscription_tier == "Pro"
+    assert managed.payment_id == "pay_new"
+
+
+def test_failed_renewal_expires_without_extension(client, db, managed, provider):
+    assert verify(client, login(client)).status_code == 200
+    paid_until = managed.paid_through
+    provider["sub"]["status"] = "pending"
+    assert webhook(client, "subscription.pending").status_code == 200
+    assert managed.paid_through == paid_until
+    managed.paid_through = datetime.now(timezone.utc) - timedelta(seconds=2)
+    db.commit()
+    assert client.get("/api/v1/auth/organization").json()["subscription_tier"] == "Free"
