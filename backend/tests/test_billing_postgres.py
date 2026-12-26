@@ -85,3 +85,25 @@ def test_concurrent_checkout_serializes_on_organization(monkeypatch):
         app.dependency_overrides.update(old_overrides)
         Base.metadata.drop_all(bind=engine)
         engine.dispose()
+
+
+def test_legacy_pro_stops_migration_before_schema_changes(monkeypatch):
+    import runpy
+    from pathlib import Path
+    from sqlalchemy.exc import DBAPIError
+
+    migration = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                                    "alembic/versions/billing_entitlement_20261225.py"))
+    engine = create_engine(POSTGRES_URL)
+    try:
+        with engine.connect() as conn:
+            conn.exec_driver_sql("CREATE TEMP TABLE organizations (subscription_tier text, subscription_status text)")
+            conn.exec_driver_sql("INSERT INTO organizations VALUES ('Pro', 'active')")
+            monkeypatch.setattr(migration["op"], "execute", conn.exec_driver_sql)
+            with pytest.raises(DBAPIError, match="Reconcile legacy Pro"):
+                migration["upgrade"]()
+            conn.rollback()
+            with pytest.raises(RuntimeError, match="Preserve the payment ledger"):
+                migration["downgrade"]()
+    finally:
+        engine.dispose()

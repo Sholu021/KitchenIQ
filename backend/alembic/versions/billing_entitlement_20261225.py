@@ -12,12 +12,12 @@ depends_on = None
 def upgrade():
     # Stop before any DDL. Legacy Pro access has no verified mode or invoice.
     op.execute("""
-        DO $ BEGIN
+        DO $guard$ BEGIN
             IF EXISTS (SELECT 1 FROM organizations WHERE subscription_tier = 'Pro'
                        AND subscription_status IS DISTINCT FROM 'trialing') THEN
                 RAISE EXCEPTION 'Reconcile legacy Pro accounts before billing rollout';
             END IF;
-        END $;
+        END $guard$;
     """)
     for name, kind in (
         ("billing_mode", sa.String(10)), ("provider_plan_id", sa.String(100)),
