@@ -24,6 +24,9 @@ class PostgresRateLimitStorage(Storage):
         url = os.environ.get("AUTH_RATE_LIMIT_DATABASE_URL", "")
         if len(secret) < 32 or not url.startswith(("postgresql://", "postgresql+psycopg2://")):
             raise RuntimeError("Postgres rate limiter requires dedicated URL and HMAC key")
+        self.max_keys = int(os.getenv("AUTH_RATE_LIMIT_MAX_KEYS", "10000"))
+        if not 1 <= self.max_keys <= 1000000:
+            raise RuntimeError("Invalid authentication counter capacity")
         self.secret = secret
         self.engine = create_engine(
             url, pool_size=2, max_overflow=0, pool_timeout=2,
@@ -48,6 +51,19 @@ class PostgresRateLimitStorage(Storage):
         if expiry <= 0 or amount <= 0:
             raise ValueError("Invalid rate-limit increment")
         with self._transaction() as conn:
+            digest = self._digest(key)
+            active = text("""SELECT 1 FROM auth_rate_limit_counters
+                             WHERE key_digest = :key AND expires_at > statement_timestamp()
+                             FOR UPDATE""")
+            if conn.execute(active, {"key": digest}).scalar() is None:
+                # Serialize admission across processes. Existing active counters
+                # continue to work even when new keys must be refused.
+                conn.execute(text("SELECT pg_advisory_xact_lock(73102951)"))
+                if conn.execute(active, {"key": digest}).scalar() is None:
+                    size = conn.execute(text("""SELECT count(*) FROM auth_rate_limit_counters
+                                                WHERE expires_at > statement_timestamp()""")).scalar_one()
+                    if size >= self.max_keys:
+                        raise HTTPException(503, "Authentication temporarily unavailable")
             # Fixed windows use the database clock and a single atomic upsert.
             count = conn.execute(text("""
                 INSERT INTO auth_rate_limit_counters (key_digest, hits, expires_at)
@@ -61,7 +77,7 @@ class PostgresRateLimitStorage(Storage):
                                       THEN EXCLUDED.expires_at
                                       ELSE auth_rate_limit_counters.expires_at END
                 RETURNING hits
-            """), {"key": self._digest(key), "amount": amount,
+            """), {"key": digest, "amount": amount,
                     "expiry": expiry, "elastic": elastic_expiry}).scalar_one()
             # Bounded cleanup; skip locked rows to avoid blocking other counters.
             conn.execute(text("""

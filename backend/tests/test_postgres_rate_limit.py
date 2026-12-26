@@ -67,3 +67,19 @@ def test_database_failure_is_bounded(storage, monkeypatch):
         storage.incr("synthetic", 60)
     assert error.value.status_code == 503
     assert "private details" not in error.value.detail
+
+
+def test_shared_capacity_preserves_existing_keys(storage, monkeypatch):
+    with storage.engine.begin() as conn:
+        baseline = conn.execute(text("SELECT count(*) FROM auth_rate_limit_counters WHERE expires_at > now()")).scalar_one()
+    monkeypatch.setattr(storage, "max_keys", baseline + 1)
+    def attempt(key):
+        try:
+            return storage.incr(key, 600)
+        except HTTPException as exc:
+            return exc.status_code
+    keys = [str(uuid4()) for _ in range(4)]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(attempt, keys))
+    assert sorted(results) == [1, 503, 503, 503]
+    assert storage.incr(keys[results.index(1)], 600) == 2

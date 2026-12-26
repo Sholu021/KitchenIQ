@@ -12,7 +12,9 @@ AUTH_RATE_LIMIT_DATABASE_URL and an independent random AUTH_RATE_LIMIT_HMAC_KEY
 effective buckets. Use a restricted database role.
 
 The adapter uses fixed-window atomic upserts, bounded expired-row cleanup,
-small connection pools and explicit 503 on database failure. It does not
-provide a hard cap on active distinct keys; quota and abuse testing are
-required. No automatic memory fallback is enabled. Existing peer and account
+small connection pools and explicit 503 on database failure. AUTH_RATE_LIMIT_MAX_KEYS defaults to 10000 active counters per shared table.
+Use identical settings on all workers. Admission uses a transaction advisory lock
+and a count under PostgreSQL READ COMMITTED isolation. New keys return 503 at capacity.
+Measure contention, expiry cleanup and capacity under representative staging load
+before activation. Keep the default memory backend on a single worker only. No automatic memory fallback is enabled. Existing peer and account
 policies are unchanged. No live database changes are authorized.

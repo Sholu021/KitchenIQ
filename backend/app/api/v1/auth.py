@@ -35,10 +35,14 @@ from app.schemas.schemas import (
     OrganizationDetailsOut
 )
 
+from app.core.auth_settings import validate_auth_settings
+
+validate_auth_settings()
+
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "true").strip().lower() == "true"
-COOKIE_SAMESITE = os.getenv("COOKIE_SAMESITE", "lax")
+COOKIE_SAMESITE = os.getenv("COOKIE_SAMESITE", "lax").strip().lower()
 COOKIE_DOMAIN = os.getenv("COOKIE_DOMAIN") or None
 ACCESS_COOKIE_MAX_AGE = 15 * 60
 REFRESH_COOKIE_MAX_AGE = 30 * 24 * 60 * 60
