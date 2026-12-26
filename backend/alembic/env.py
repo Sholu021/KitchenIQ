@@ -20,6 +20,7 @@ if config.config_file_name is not None:
 
 from app.core.database import Base
 from app.models.models import *
+from app.models.billing import BillingSubscription, BillingWebhookEvent, BillingPayment
 
 target_metadata = Base.metadata
 

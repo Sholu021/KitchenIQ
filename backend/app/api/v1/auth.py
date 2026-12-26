@@ -20,6 +20,7 @@ from app.core.security import (
     REFRESH_TOKEN_EXPIRE_DAYS,
 )
 from app.models.models import Organization, User, AuditLog, Product, Recipe, Batch, AuthSessionRecord
+from app.models.billing import BillingSubscription
 from app.api.v1.ai import is_demo_account
 from app.schemas.schemas import (
     RegisterOrgOwnerRequest,
@@ -414,6 +415,14 @@ def update_subscription(
     if not org:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
 
+    # Free downgrade must not bypass a managed recurring subscription.
+    org = db.query(Organization).filter_by(id=org.id).populate_existing().with_for_update().first()
+    managed = db.query(BillingSubscription).filter(
+        BillingSubscription.organization_id == org.id,
+        BillingSubscription.status.in_(["created", "authenticated", "active", "pending", "paused", "halted", "cancelled_pending"]),
+    ).first()
+    if managed or (org.subscription_tier == "Pro" and org.subscription_status != "trialing"):
+        raise HTTPException(409, "Cancel the managed subscription through billing first.")
     org.subscription_tier = "Free"
     org.subscription_status = "active"
     org.subscription_expires_at = None

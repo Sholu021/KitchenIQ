@@ -7,6 +7,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.billing_entitlement import environment_mode, latest_subscription, sync_entitlement, utc
 from app.core.security import decode_token
 from app.models.models import User, Organization, AuthSessionRecord
 
@@ -85,15 +86,18 @@ def get_current_user(
         )
 
     org = db.query(Organization).filter(Organization.id == user.organization_id).first()
-    if org and org.subscription_status == "trialing" and org.trial_ends_at:
-        trial_ends_at = org.trial_ends_at
-        if trial_ends_at.tzinfo is None:
-            trial_ends_at = trial_ends_at.replace(tzinfo=timezone.utc)
-        if trial_ends_at <= datetime.now(timezone.utc):
-            org.subscription_tier = "Free"
-            org.subscription_status = "active"
-            org.subscription_expires_at = None
-            org.trial_ends_at = None
+    if org and org.subscription_tier == "Pro":
+        now = datetime.now(timezone.utc)
+        if org.subscription_status == "trialing" and utc(org.trial_ends_at) and utc(org.trial_ends_at) > now:
+            return user
+        # Use the same organization lock as billing callbacks/webhooks; a stale
+        # request must not overwrite a concurrently verified renewal.
+        org = db.query(Organization).filter_by(id=org.id).populate_existing().with_for_update().first()
+        mode = environment_mode()
+        record = latest_subscription(db, org.id, mode) if mode else None
+        previous = (org.subscription_tier, org.subscription_status, org.subscription_expires_at, org.trial_ends_at)
+        sync_entitlement(org, record, now)
+        if previous != (org.subscription_tier, org.subscription_status, org.subscription_expires_at, org.trial_ends_at):
             db.commit()
 
     return user
