@@ -10,7 +10,11 @@ from fastapi import APIRouter, Depends, HTTPException, Response, Request, status
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_db, get_current_user, require_owner, CSRF_COOKIE_NAME, ACCESS_COOKIE_NAME, REFRESH_COOKIE_NAME
-from app.core.rate_limit import limiter
+from app.core.rate_limit import (
+    limiter, get_auth_email_key, get_refresh_token_key, get_network_key,
+    registration_network_limit, login_network_limit, demo_network_limit,
+    refresh_network_limit,
+)
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -31,10 +35,14 @@ from app.schemas.schemas import (
     OrganizationDetailsOut
 )
 
+from app.core.auth_settings import validate_auth_settings
+
+validate_auth_settings()
+
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "true").strip().lower() == "true"
-COOKIE_SAMESITE = os.getenv("COOKIE_SAMESITE", "lax")
+COOKIE_SAMESITE = os.getenv("COOKIE_SAMESITE", "lax").strip().lower()
 COOKIE_DOMAIN = os.getenv("COOKIE_DOMAIN") or None
 ACCESS_COOKIE_MAX_AGE = 15 * 60
 REFRESH_COOKIE_MAX_AGE = 30 * 24 * 60 * 60
@@ -73,7 +81,8 @@ def _issue_auth_session(db: Session, user: User, response: Response) -> None:
     _set_auth_cookies(response, access, refresh)
 
 @router.post("/register", response_model=AuthSession, status_code=status.HTTP_201_CREATED)
-@limiter.limit("5/hour")
+@limiter.limit(registration_network_limit, key_func=get_network_key)
+@limiter.limit("5/hour", key_func=get_auth_email_key)
 def register_organization_and_owner(
     req: RegisterOrgOwnerRequest,
     request: Request,
@@ -89,7 +98,7 @@ def register_organization_and_owner(
         if existing_user:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="A user with this email already exists."
+                detail="Unable to complete registration with these details. If you already have an account, please sign in."
             )
 
         # Create Organization
@@ -139,7 +148,8 @@ def register_organization_and_owner(
         )
 
 @router.post("/login", response_model=AuthSession)
-@limiter.limit("20/minute")
+@limiter.limit(login_network_limit, key_func=get_network_key)
+@limiter.limit("10 per 15 minutes", key_func=get_auth_email_key)
 def login(
     req: LoginRequest,
     request: Request,
@@ -156,8 +166,9 @@ def login(
     
     if not user.is_active:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Inactive user account"
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect email or password",
+            headers={"WWW-Authenticate": "Bearer"},
         )
 
     # Audit Log
@@ -175,7 +186,7 @@ def login(
 
 
 @router.post("/demo", response_model=AuthSession)
-@limiter.limit("10/minute")
+@limiter.limit(demo_network_limit, key_func=get_network_key)
 def demo_login(
     request: Request,
     response: Response,
@@ -253,7 +264,8 @@ def demo_login(
 
 
 @router.post("/refresh", response_model=AuthSession)
-@limiter.limit("30/minute")
+@limiter.limit(refresh_network_limit, key_func=get_network_key)
+@limiter.limit("30/minute", key_func=get_refresh_token_key)
 def refresh_token(req: RefreshTokenRequest, request: Request, response: Response, db: Session = Depends(get_db)):
     cookie_refresh = request.cookies.get(REFRESH_COOKIE_NAME)
     if not req.refresh_token and cookie_refresh:

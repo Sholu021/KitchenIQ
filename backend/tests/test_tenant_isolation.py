@@ -130,3 +130,27 @@ def test_list_endpoints_do_not_expose_other_organizations(
     response = client.get(endpoint, headers=org_a_headers)
     assert response.status_code == 200, response.text
     assert sentinel not in response.text
+
+
+@pytest.mark.parametrize("method,resource,key", [
+    ("GET", "recipes", "recipe"),
+    ("GET", "purchase-orders", "purchase_order"),
+    ("PATCH", "products", "product"),
+    ("DELETE", "products", "product"),
+    ("PATCH", "suppliers", "supplier"),
+    ("DELETE", "suppliers", "supplier"),
+])
+def test_owner_cannot_access_foreign_record(client, db, foreign_tenant_records, method, resource, key):
+    login = client.post("/api/v1/auth/login", json={"email": "owner_a@test.com", "password": "testpass"})
+    assert login.status_code == 200
+    item = foreign_tenant_records[key]
+    before = {c.name: getattr(item, c.name) for c in item.__table__.columns}
+    options = {"json": {"name": "Unauthorized change"}} if method == "PATCH" else {}
+    response = client.request(method, f"/api/v1/{resource}/{item.id}",
+                              headers={"X-CSRF-Token": login.cookies["kitcheniq_csrf"]}, **options)
+    assert response.status_code == 404
+    assert "ORG-B-PRIVATE" not in response.text
+    db.expire_all()
+    saved = db.get(type(item), before["id"])
+    assert saved is not None
+    assert {name: getattr(saved, name) for name in before} == before

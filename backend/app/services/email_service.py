@@ -5,10 +5,6 @@ from dotenv import load_dotenv
 from email.message import EmailMessage
 
 load_dotenv()
-print("SMTP_HOST =", os.getenv("SMTP_HOST"))
-print("SMTP_PORT =", os.getenv("SMTP_PORT"))
-print("SMTP_USER =", os.getenv("SMTP_USER"))
-print("SMTP_PASSWORD =", "***SET***" if os.getenv("SMTP_PASSWORD") else None)
 SMTP_HOST = os.getenv("SMTP_HOST")
 SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
 

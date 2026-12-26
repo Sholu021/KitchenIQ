@@ -53,6 +53,24 @@ jobs:
         run: alembic upgrade head
       - name: Run backend tests (SQLite suite plus PostgreSQL integration tests)
         run: pytest -q
+      - name: Check authentication with pinned draft billing changes
+        if: github.event.pull_request.number == 70
+        working-directory: .
+        env:
+          TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/kitcheniq_combined
+          BILLING_MODE: disabled
+          BILLING_ENVIRONMENT: ci
+          RAZORPAY_KEY_ID: rzp_test_cikey
+          RAZORPAY_PLAN_ID_MONTHLY: plan_ci_monthly
+          RAZORPAY_PLAN_ID_ANNUAL: plan_ci_annual
+        run: |
+          set -eo pipefail
+          git fetch --no-tags --depth=1 origin 8a33319eb949e60b2b1480ae70d0f42277ebf6bc e1da1a249364082f77d0637d0223375299c8841f
+          git diff 8a33319eb949e60b2b1480ae70d0f42277ebf6bc e1da1a249364082f77d0637d0223375299c8841f -- backend | git apply
+          cd backend
+          PGPASSWORD=postgres createdb -h localhost -U postgres kitcheniq_combined
+          DATABASE_URL="$TEST_POSTGRES_URL" alembic upgrade head
+          pytest -q
 
   frontend:
     name: Frontend build and browser smoke tests
